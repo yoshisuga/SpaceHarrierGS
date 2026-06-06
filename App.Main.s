@@ -1079,6 +1079,7 @@ BULLET_NATURE equ  $81        ; FTA's bullet nature code
 EXPLO_NATURE  equ  $82        ; explosion (dying enemy)
 SHIP_NATURE   equ  $83        ; FTA's ship nature code
 ROBOT_NATURE  equ  $84        ; walking robot enemy
+TRIDENT_NATURE equ  $85       ; spinning trident enemy
 
 ; =====================================================================
 ; InitObjects — mark all object slots inactive
@@ -1175,8 +1176,10 @@ Shape_Action
             lda    ObjArray+S_Nature,x
             and    #$00FF          ; mask off speed in high byte
             cmp    #EXPLO_NATURE
-            beq    :enExplo
+            BEQL   :enExplo
             cmp    #SHIP_NATURE
+            beq    :enMove
+            cmp    #TRIDENT_NATURE
             beq    :enMove
             cmp    #ROBOT_NATURE
             BNEL   :enNext
@@ -1252,33 +1255,39 @@ Shape_Action
 
             ; --- Wave spawn: periodically spawn a formation of 4 ships ---
             lda    PlayerDead
-            bne    :wvDone            ; no new waves during death
+            BNEL   :wvDone            ; no new waves during death
             lda    WaveTimer
             beq    :waveSpawn
             dec    WaveTimer
-            bra    :wvDone
+            brl    :wvDone
 :waveSpawn  lda    #90              ; ~1.5 seconds between waves
             sta    WaveTimer
-            ; Alternate between ships and robots each wave
+            ; Cycle wave type: 0=ships, 1=robot, 2=tridents
             lda    WaveType
-            eor    #$FFFF
-            sta    WaveType
+            inc
+            cmp    #3
+            bcc    :wvOk
+            lda    #0
+:wvOk       sta    WaveType
             ldx    #ENEMY_START*OBJ_SIZE
             ldy    #0               ; wave slot index (0,2,4,6)
             lda    WaveType
             beq    :wvShips
+            cmp    #1
+            beq    :wvRobots
+            ; --- Trident wave: spawn 3 tridents ---
+            brl    :wvTridents
             ; --- Robot wave: spawn 1 robot in slot 8 ---
-            lda    #$0100+ROBOT_NATURE
+:wvRobots   lda    #$0100+ROBOT_NATURE
             sta    ObjArray+S_Nature,x
             lda    #14
             sta    ObjArray+S_Profondeur,x
-            lda    WaveShipDir       ; direction only, altitude=0
-            sta    ObjArray+S_Altitude,x
+            stz    ObjArray+S_Altitude,x  ; ground, no direction
             lda    Coordonnee_X      ; center of screen
             sta    ObjArray+S_Coor_Hori,x
             bra    :wvDone
             ; --- Ship wave: spawn 4 ships ---
-:wvShips    lda    WaveType          ; always 0 here (ships)
+:wvShips
 :wvLoop     lda    #$0100+SHIP_NATURE
             sta    ObjArray+S_Nature,x
             lda    #14              ; start at far depth (horizon)
@@ -1301,6 +1310,33 @@ Shape_Action
             iny
             cpy    #8               ; 4 ships × 2 bytes
             bcc    :wvLoop
+            bra    :wvDone
+
+            ; --- Trident wave: spawn 3 in slots 8-10 ---
+:wvTridents ldy    #0
+:wvTrLoop   lda    #$0100+TRIDENT_NATURE  ; speed 1
+            sta    ObjArray+S_Nature,x
+            lda    #14
+            sta    ObjArray+S_Profondeur,x
+            ; Flying: altitude from curve + direction
+            lda    ShipAltCurve+14
+            and    #$00FF
+            ora    WaveShipDir,y
+            sta    ObjArray+S_Altitude,x
+            ; Staggered horizontal
+            lda    WaveShipHori,y
+            clc
+            adc    Coordonnee_X
+            sta    ObjArray+S_Coor_Hori,x
+            txa
+            clc
+            adc    #OBJ_SIZE
+            tax
+            iny
+            iny
+            cpy    #6               ; 3 tridents × 2 bytes
+            bcc    :wvTrLoop
+
 :wvDone
             ; --- Bullet slots (12-15): move toward horizon ---
             ldx    #BULLET_START*OBJ_SIZE
@@ -1507,14 +1543,16 @@ Print_Shape
             cmp    #SHIP_NATURE
             beq    :psShip
             cmp    #ROBOT_NATURE
-            beq    :psRobot
+            BEQL   :psRobot
+            cmp    #TRIDENT_NATURE
+            BEQL   :psTrident
             brl    :psSkip           ; skip unknown natures
 
 :psTree     lda    ObjArray+S_Profondeur,x
             clc
             adc    #24               ; tree entries: 24-39
             sta    _Nbr_Shape
-            bra    :psProject
+            brl    :psProject
 
 :psRock     lda    ObjArray+S_Profondeur,x
             cmp    #8                ; Pierre has 8 entries (depths 0-7)
@@ -1522,7 +1560,7 @@ Print_Shape
             clc
             adc    #62               ; Pierre entries: 62-69
             sta    _Nbr_Shape
-            bra    :psProject
+            brl    :psProject
 
 :psBush     lda    ObjArray+S_Profondeur,x
             cmp    #14               ; bushes only at depths 0-13
@@ -1530,7 +1568,7 @@ Print_Shape
             clc
             adc    #78               ; bush entries: 78-91
             sta    _Nbr_Shape
-            bra    :psProject
+            brl    :psProject
 
 :psBullet   lda    ObjArray+S_Profondeur,x
             cmp    #11               ; bullet depths 0-10
@@ -1538,7 +1576,7 @@ Print_Shape
             clc
             adc    #51               ; bullet entries: 51-61
             sta    _Nbr_Shape
-            bra    :psProject
+            brl    :psProject
 
 :psExplo    lda    ObjArray+S_Profondeur,x
             cmp    #11               ; Explo has 11 entries (depths 0-10)
@@ -1546,7 +1584,7 @@ Print_Shape
             clc
             adc    #40               ; Explo entries: 40-50
             sta    _Nbr_Shape
-            bra    :psProject
+            brl    :psProject
 
 :psShip     lda    ObjArray+S_Profondeur,x
             cmp    #15               ; Ship has 15 entries (depths 0-14)
@@ -1554,7 +1592,16 @@ Print_Shape
             clc
             adc    #92               ; Ship entries: 92-106
             sta    _Nbr_Shape
-            bra    :psProject
+            brl    :psProject
+
+:psTrident  lda    ObjArray+S_Profondeur,x
+            cmp    #9                ; Trident has 9 entries (depths 0-8)
+            bcc    :psTrOk
+            lda    #8                ; clamp far depths to smallest frame
+:psTrOk     clc
+            adc    #107              ; Trident entries: 107-115
+            sta    _Nbr_Shape
+            brl    :psProject
 
 :psRobot    lda    ObjArray+S_Profondeur,x
             cmp    #15               ; Robot has 15 entries (depths 0-14)
@@ -1656,6 +1703,8 @@ Print_Shape
             cmp    #SHIP_NATURE
             beq    :plhChk
             cmp    #ROBOT_NATURE
+            beq    :plhChk
+            cmp    #TRIDENT_NATURE
             bne    :noPlHit
 :plhChk     ; Screen column overlap
             lda    _Colonne_Shape
@@ -2148,7 +2197,7 @@ CompileSprites
             sta    _FrmCnt
             jsr    CompileOneType
 
-            ; --- ROUT1 group ($0C0000): Buisson, Ship, Trident ---
+            ; --- ROUT1 group ($0C0000): Buisson, Ship ---
             stz    $00
             sep    #$20
             lda    #^ROUT1
@@ -2182,6 +2231,14 @@ CompileSprites
             sta    _FrmCnt
             jsr    CompileOneType
 
+            ; --- ROUT2 group: Trident + Robot (own bank) ---
+            stz    $00
+            sep    #$20
+            lda    #^ROUT2
+            sta    $02
+            stz    $03
+            rep    #$20
+
             lda    #Tbl_Trident
             sta    _FrmTblPtr
             lda    #Trident_Shape
@@ -2194,14 +2251,6 @@ CompileSprites
             lda    #Nb_Trident
             sta    _FrmCnt
             jsr    CompileOneType
-
-            ; --- ROUT2 group: Robot (own bank — large sprites) ---
-            stz    $00
-            sep    #$20
-            lda    #^ROUT2
-            sta    $02
-            stz    $03
-            rep    #$20
 
             lda    #Tbl_Robot
             sta    _FrmTblPtr
@@ -2972,7 +3021,7 @@ Table_Ciel
 ObjArray    ds     MAX_OBJECTS*OBJ_SIZE
 
 WaveTimer   da     0                ; 0 = spawn wave immediately on first frame
-WaveType    da     0                ; 0 = ships, nonzero = robots
+WaveType    da     0                ; 0=ships, 1=robot, 2=tridents
 ShipMoveCount da   0                ; (unused, kept for alignment)
 
 ; Ship altitude curve indexed by depth (0=close, 14=far)
@@ -3066,6 +3115,9 @@ Shape_Hauteur
 
             ; Trident (entries 107-115)
             dfb    48,42,34,23,18,15,12,11,7
+
+            ; Robot (entries 116-130)
+            dfb    96,72,56,42,34,28,23,19,16,14,11,9,8,6,5
 
 ; =====================================================================
 ; MULTI lookup tables (FTA's SPACE.S)
