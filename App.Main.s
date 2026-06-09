@@ -1094,7 +1094,62 @@ InitObjects
             tax
             cpx    #MAX_OBJECTS*OBJ_SIZE
             bcc    :loop
+            ; Clear path state for enemy slots
+            ldx    #0
+            lda    #0
+:clrPath    sta    PathPtr,x
+            sta    PathFrame,x
+            inx
+            inx
+            cpx    #NUM_ENEMY_SLOTS*2
+            bcc    :clrPath
+
+            ; Pre-seed scenery at staggered depths so they don't all
+            ; pop in at once on frame 1
+            ldx    #0
+            ldy    #0
+:preSeed    ; Nature by slot (same as spawn: 0-2=tree, 3-5=rock, 6-7=bush)
+            txa
+            cmp    #3*OBJ_SIZE
+            bcc    :psTree2
+            cmp    #6*OBJ_SIZE
+            bcs    :psBush2
+            lda    #1
+            bra    :psNat2
+:psTree2    lda    #0
+            bra    :psNat2
+:psBush2    lda    #2
+:psNat2     sta    ObjArray+S_Nature,x
+            ; Staggered depth from InitDepths table
+            lda    InitDepths,y
+            and    #$00FF
+            sta    ObjArray+S_Profondeur,x
+            ; Rocks get altitude, others ground
+            lda    ObjArray+S_Nature,x
+            cmp    #1
+            bne    :psGnd
+            lda    #$48
+            bra    :psAlt2
+:psGnd      lda    #0
+:psAlt2     sta    ObjArray+S_Altitude,x
+            ; Spread positions using ALEA
+            jsr    ALEA
+            xba
+            and    #$007F
+            sec
+            sbc    #$0040
+            sta    ObjArray+S_Coor_Hori,x
+            txa
+            clc
+            adc    #OBJ_SIZE
+            tax
+            iny
+            cpx    #SCENERY_END*OBJ_SIZE
+            bcc    :preSeed
             rts
+
+; Staggered initial depths so scenery appears gradually
+InitDepths  dfb    13,9,5,11,7,14,10,6
 
 ; =====================================================================
 ; Shape_Action — move objects closer each frame, spawn new ones
@@ -1113,10 +1168,10 @@ Shape_Action
             lda    ObjArray+S_Altitude,x
             dec
             sta    ObjArray+S_Altitude,x
-            bne    :saNext         ; still animating
+            BNEL   :saNext         ; still animating
             lda    #$FFFF          ; done → deactivate
             sta    ObjArray+S_Profondeur,x
-            bra    :saNext
+            brl    :saNext
 :saMove     ; Active: decrease depth (approach player)
             lda    ObjArray+S_Profondeur,x
             dec
@@ -1127,17 +1182,21 @@ Shape_Action
 
 :trySpawn   jsr    ALEA
             and    #$FF
-            cmp    #$FC            ; ~1.5% chance to spawn per slot
+            cmp    #$F0            ; ~6% chance to spawn per slot
             bcc    :saNext
-            ; Random nature: tree(0), rock(1), bush(2), rock(3→1)
-            jsr    ALEA
-            and    #$03              ; 0-3
-            cmp    #3
-            bcc    :natOk
-            lda    #1                ; 3 → rock (50% rocks, 25% tree, 25% bush)
-:natOk      sta    ObjArray+S_Nature,x
+            ; Nature by slot: 0-2=tree, 3-5=rock, 6-7=bush
+            txa
+            cmp    #3*OBJ_SIZE
+            bcc    :natTree
+            cmp    #6*OBJ_SIZE
+            bcs    :natBush
+            lda    #1                ; rock
+            bra    :natSet
+:natTree    lda    #0                ; tree
+            bra    :natSet
+:natBush    lda    #2                ; bush
+:natSet     sta    ObjArray+S_Nature,x
             ; Rocks fly in the sky; trees/bushes on ground
-            lda    ObjArray+S_Nature,x
             cmp    #1
             bne    :onGround
             ; FTA rock altitude: (ALEA & $FF) >> 3 + $38 → range $38-$57
@@ -1154,11 +1213,23 @@ Shape_Action
 :onGround   stz    ObjArray+S_Altitude,x
             lda    #15
 :setDepth   sta    ObjArray+S_Profondeur,x
-            ; Random horizontal position: ±64 around view center
+            ; Random horizontal position: two randoms averaged → bell curve
+            ; Average of two uniform randoms clusters toward center
             jsr    ALEA
-            and    #$7F            ; 0-127
+            sta    _tempAlt
+            jsr    ALEA
+            eor    _tempAlt
+            xba                      ; better bits from high byte
+            and    #$007F            ; 0-127, call it R1
+            sta    _tempAlt
+            jsr    ALEA
+            xba
+            and    #$007F            ; 0-127, call it R2
+            clc
+            adc    _tempAlt          ; R1+R2 = 0-254
+            lsr                      ; (R1+R2)/2 = 0-127, peaks at 64
             sec
-            sbc    #$40            ; -64 to +63
+            sbc    #$0040            ; -64 to +63, peaks at 0 (center)
             clc
             adc    Coordonnee_X
             sta    ObjArray+S_Coor_Hori,x
@@ -1177,6 +1248,23 @@ Shape_Action
             and    #$00FF          ; mask off speed in high byte
             cmp    #EXPLO_NATURE
             BEQL   :enExplo
+
+            ; --- Check for path-based movement ---
+            stx    _Exploreur       ; save ObjArray index
+            txa
+            sec
+            sbc    #ENEMY_START*OBJ_SIZE  ; slot-relative offset
+            lsr                     ; /4 → word index into PathPtr
+            lsr
+            tay
+            lda    PathPtr,y
+            beq    :enLegacy        ; 0 = use old depth-indexed curves
+            brl    :enPath          ; non-zero = path-based movement
+
+            ; --- Legacy depth-indexed movement ---
+:enLegacy   ldx    _Exploreur       ; restore ObjArray index
+            lda    ObjArray+S_Nature,x
+            and    #$00FF
             cmp    #SHIP_NATURE
             beq    :enMove
             cmp    #TRIDENT_NATURE
@@ -1223,7 +1311,7 @@ Shape_Action
             bpl    :enAlive
             lda    #$FFFF          ; passed player → deactivate
             sta    ObjArray+S_Profondeur,x
-            bra    :enNext
+            brl    :enNext
 :enAlive    sta    ObjArray+S_Profondeur,x
             ; Update altitude from curve table
             tay
@@ -1235,7 +1323,98 @@ Shape_Action
             ora    _tempAlt
             sta    ObjArray+S_Altitude,x
 
-            bra    :enNext
+            brl    :enNext
+
+            ; =============================================================
+            ; Path-based movement: read (dHori, dDepth, altitude) per frame
+            ; Path format: byte 0 = numFrames, then 3 bytes per frame
+            ;   byte 0: dHori (signed, applied to S_Coor_Hori)
+            ;   byte 1: dDepth (signed, applied to S_Profondeur)
+            ;   byte 2: altitude (unsigned, written to low byte of S_Altitude)
+            ; =============================================================
+:enPath     sta    _pathPtr         ; save path table address
+            sty    _pathSlot        ; save slot index (word offset)
+            lda    PathFrame,y
+            sta    _pathFrame       ; current frame
+
+            ; Compute data offset: pathBase + 1 + frame*3
+            ; (byte 0 of path = numFrames, data starts at byte 1)
+            lda    _pathFrame
+            asl                     ; *2
+            clc
+            adc    _pathFrame       ; *3
+            inc                     ; +1 (skip numFrames byte)
+            clc
+            adc    _pathPtr         ; + path base address
+            sta    _pathDataOfs     ; Y-index for absolute,Y reads
+
+            ldx    _Exploreur       ; restore ObjArray index
+
+            ; --- Read dHori (signed byte) and apply ---
+            ldy    _pathDataOfs
+            lda    |0,y             ; 16-bit read: [dDepth:dHori]
+            and    #$00FF           ; isolate dHori
+            cmp    #$0080
+            bcc    :phPos
+            ora    #$FF00           ; sign-extend negative
+:phPos      clc
+            adc    ObjArray+S_Coor_Hori,x
+            sta    ObjArray+S_Coor_Hori,x
+
+            ; --- Read dDepth (signed byte) and apply ---
+            ldy    _pathDataOfs
+            iny                     ; point to dDepth
+            lda    |0,y             ; 16-bit read: [altitude:dDepth]
+            and    #$00FF           ; isolate dDepth
+            cmp    #$0080
+            bcc    :pdPos
+            ora    #$FF00           ; sign-extend negative
+:pdPos      clc
+            adc    ObjArray+S_Profondeur,x
+            cmp    #$0010           ; depth > 15?
+            bcc    :pdOk
+            cmp    #$8000           ; negative (passed player)?
+            bcs    :pdKill
+            lda    #$000F           ; clamp to 15
+            bra    :pdOk
+:pdKill     lda    #$FFFF           ; past player → deactivate
+            sta    ObjArray+S_Profondeur,x
+            ldy    _pathSlot
+            lda    #0
+            sta    PathPtr,y
+            sta    PathFrame,y
+            brl    :enNext
+:pdOk       sta    ObjArray+S_Profondeur,x
+
+            ; --- Read altitude (unsigned byte) and store ---
+            ldy    _pathDataOfs
+            iny
+            iny                     ; point to altitude
+            lda    |0,y             ; 16-bit read
+            and    #$00FF           ; isolate altitude
+            sta    ObjArray+S_Altitude,x
+
+            ; --- Advance frame counter, check if done ---
+            ldy    _pathSlot
+            lda    PathFrame,y
+            inc
+            sta    PathFrame,y
+            sta    _pathFrame       ; save new count
+            ; Compare against numFrames (byte 0 of path)
+            ldy    _pathPtr
+            lda    |0,y             ; read numFrames
+            and    #$00FF
+            cmp    _pathFrame
+            BNEL   :enNext          ; path still running
+            ; Path complete → deactivate enemy
+            ldx    _Exploreur
+            lda    #$FFFF
+            sta    ObjArray+S_Profondeur,x
+            ldy    _pathSlot
+            lda    #0
+            sta    PathPtr,y
+            sta    PathFrame,y
+            brl    :enNext
 
             ; --- Explosion countdown ---
 :enExplo    lda    ObjArray+S_Altitude,x
@@ -1262,6 +1441,16 @@ Shape_Action
             brl    :wvDone
 :waveSpawn  lda    #90              ; ~1.5 seconds between waves
             sta    WaveTimer
+            ; Clear path state for all enemy slots
+            lda    #0
+            sta    PathPtr+0
+            sta    PathPtr+2
+            sta    PathPtr+4
+            sta    PathPtr+6
+            sta    PathFrame+0
+            sta    PathFrame+2
+            sta    PathFrame+4
+            sta    PathFrame+6
             ; Cycle wave type: 0=ships, 1=robot, 2=tridents
             lda    WaveType
             inc
@@ -1277,38 +1466,64 @@ Shape_Action
             beq    :wvRobots
             ; --- Trident wave: spawn 3 tridents ---
             brl    :wvTridents
-            ; --- Robot wave: spawn 1 robot in slot 8 ---
+            ; --- Robot wave: spawn 2 robots in slots 8-9 ---
 :wvRobots   lda    #$0100+ROBOT_NATURE
             sta    ObjArray+S_Nature,x
             lda    #14
             sta    ObjArray+S_Profondeur,x
             stz    ObjArray+S_Altitude,x  ; ground, no direction
-            lda    Coordonnee_X      ; center of screen
+            lda    Coordonnee_X
+            sec
+            sbc    #$20              ; left of center
+            sta    ObjArray+S_Coor_Hori,x
+            txa
+            clc
+            adc    #OBJ_SIZE
+            tax
+            lda    #$0100+ROBOT_NATURE
+            sta    ObjArray+S_Nature,x
+            lda    #14
+            sta    ObjArray+S_Profondeur,x
+            stz    ObjArray+S_Altitude,x
+            lda    Coordonnee_X
+            clc
+            adc    #$20              ; right of center
             sta    ObjArray+S_Coor_Hori,x
             bra    :wvDone
-            ; --- Ship wave: spawn 4 ships ---
-:wvShips
+            ; --- Ship wave: spawn 4 ships with path-based movement ---
+:wvShips    ldy    #0               ; ship counter (0,2,4,6)
 :wvLoop     lda    #$0100+SHIP_NATURE
             sta    ObjArray+S_Nature,x
-            lda    #14              ; start at far depth (horizon)
+            lda    #10              ; start at depth 10 (visible size)
             sta    ObjArray+S_Profondeur,x
-            ; Ship: altitude from curve + direction
-            lda    ShipAltCurve+14
-            and    #$00FF
-            ora    WaveShipDir,y
+            lda    #$0050           ; altitude $50, no direction byte
             sta    ObjArray+S_Altitude,x
-            ; Horizontal: staggered positions across screen
-            lda    WaveShipHori,y
-            clc
-            adc    Coordonnee_X
+            ; All ships start far left of screen
+            lda    Coordonnee_X
+            sec
+            sbc    #$A0             ; far left (off-screen at depth 10)
             sta    ObjArray+S_Coor_Hori,x
-:wvSkip     txa
+            ; Set path state — compute slot index from X
+            stx    _tempAlt         ; save ObjArray X
+            txa
+            sec
+            sbc    #ENEMY_START*OBJ_SIZE
+            lsr
+            lsr                     ; /4 → PathPtr word index
+            tax
+            lda    #Path_ArcadeShips
+            sta    PathPtr,x
+            lda    PathStagger,y    ; stagger start frame per ship
+            and    #$00FF
+            sta    PathFrame,x
+            ldx    _tempAlt         ; restore ObjArray X
+            txa
             clc
             adc    #OBJ_SIZE
             tax
             iny
             iny
-            cpy    #8               ; 4 ships × 2 bytes
+            cpy    #8               ; 4 ships
             bcc    :wvLoop
             bra    :wvDone
 
@@ -1375,7 +1590,7 @@ CheckCollisions
 
             ldy    #0              ; check ALL object slots (0-11)
 :colTarget  cpy    #BULLET_START*OBJ_SIZE
-            bcs    :colNextB       ; past last target slot
+            BCSL   :colNextB       ; past last target slot
             lda    ObjArray+S_Profondeur,y
             bmi    :colNextT       ; inactive
             ; Skip bullets and explosions
@@ -1431,6 +1646,18 @@ CheckCollisions
             lda    #10
             sta    ObjArray+S_Altitude,y     ; explosion timer
 
+            ; Clear path state if this was an enemy slot
+            tya
+            sec
+            sbc    #ENEMY_START*OBJ_SIZE
+            bmi    :colNoPath       ; not an enemy slot
+            lsr
+            lsr                      ; /4 → word index
+            tax
+            lda    #0
+            sta    PathPtr,x
+            sta    PathFrame,x
+:colNoPath
             lda    #8
             sta    HitFlashTimer
             bra    :colNextB       ; bullet used up, next bullet
@@ -1439,7 +1666,7 @@ CheckCollisions
             clc
             adc    #OBJ_SIZE
             tay
-            bra    :colTarget
+            brl    :colTarget
 
 :colNextB   txa
             clc
@@ -1528,86 +1755,88 @@ Print_Shape
             ; This object is at the current depth — render it
             stx    _Exploreur
 
-            ; Determine shape number from nature + depth
+            ; Determine shape number from nature + depth (data-driven)
             lda    ObjArray+S_Nature,x
             and    #$00FF           ; mask off speed byte in high
-            beq    :psTree
-            cmp    #1
-            beq    :psRock
-            cmp    #2
-            beq    :psBush
-            cmp    #BULLET_NATURE
-            beq    :psBullet
-            cmp    #EXPLO_NATURE
-            beq    :psExplo
-            cmp    #SHIP_NATURE
-            beq    :psShip
-            cmp    #ROBOT_NATURE
-            BEQL   :psRobot
-            cmp    #TRIDENT_NATURE
-            BEQL   :psTrident
-            brl    :psSkip           ; skip unknown natures
-
-:psTree     lda    ObjArray+S_Profondeur,x
+            ; Map nature code → ShapeInfo table index (×6)
+            cmp    #$80
+            bcs    :psHiNat
+            ; Low natures: 0=tree, 1=rock, 2=bush — index = nature * 6
+            asl
+            sta    _siIdx
+            asl                     ; *4
             clc
-            adc    #24               ; tree entries: 24-39
+            adc    _siIdx           ; *4 + *2 = *6
+            bra    :psLookup
+:psHiNat    ; High natures: $81=bullet(3), $82=explo(4), $83=ship(5),
+            ;               $84=robot(6), $85=trident(7)
+            sec
+            sbc    #$81-3           ; $81→3, $82→4, etc.
+            asl
+            sta    _siIdx
+            asl
+            clc
+            adc    _siIdx           ; *6
+:psLookup   tay
+            ; Read ShapeInfo: baseShape, maxDepth, numAnim, animSpeed
+            lda    ShapeInfo+0,y    ; baseShape
+            sta    _siBase
+            lda    ShapeInfo+2,y    ; maxDepth (low byte), numAnim (high byte)
+            sta    _siMaxAnim
+            lda    ShapeInfo+4,y    ; animSpeed (low byte)
+            sta    _siSpeed
+
+            ; Clamp depth to maxDepth
+            lda    ObjArray+S_Profondeur,x
+            cmp    _siMaxAnim
+            and    #$00FF           ; compare was against maxDepth (low byte)
+            bcc    :psDepthOk
+            lda    _siMaxAnim
+            and    #$00FF
+            dec                     ; clamp to maxDepth-1
+:psDepthOk  sta    _siDepth
+
+            ; Check animation: if numAnim > 0 AND depth == 0
+            lda    _siMaxAnim
+            and    #$FF00           ; numAnim in high byte
+            beq    :psNoAnim        ; 0 = no animation
+            lda    _siDepth
+            bne    :psNoAnim        ; only animate at depth 0
+
+            ; Animated: shape = base + (FrameTimer / speed % numAnim)
+            lda    FrameTimer
+            ldy    _siSpeed
+            and    #$00FF
+:psShiftSpd dey
+            beq    :psShifted
+            lsr
+            bra    :psShiftSpd
+:psShifted  ; A = FrameTimer >> speed
+            sta    _siTemp
+            ; Modulo numAnim: repeated subtraction
+            lda    _siMaxAnim
+            xba                     ; numAnim → low byte
+            and    #$00FF
+            sta    _siAnim
+            lda    _siTemp
+:psMod      cmp    _siAnim
+            bcc    :psModDone
+            sec
+            sbc    _siAnim
+            bra    :psMod
+:psModDone  clc
+            adc    _siBase
             sta    _Nbr_Shape
             brl    :psProject
 
-:psRock     lda    ObjArray+S_Profondeur,x
-            cmp    #8                ; Pierre has 8 entries (depths 0-7)
-            BCSL   :psSkip
+:psNoAnim   ; Static: shape = base + numAnim + depth
+            lda    _siMaxAnim
+            xba                     ; numAnim → low byte
+            and    #$00FF
             clc
-            adc    #62               ; Pierre entries: 62-69
-            sta    _Nbr_Shape
-            brl    :psProject
-
-:psBush     lda    ObjArray+S_Profondeur,x
-            cmp    #14               ; bushes only at depths 0-13
-            BCSL   :psSkip
+            adc    _siDepth
             clc
-            adc    #78               ; bush entries: 78-91
-            sta    _Nbr_Shape
-            brl    :psProject
-
-:psBullet   lda    ObjArray+S_Profondeur,x
-            cmp    #11               ; bullet depths 0-10
-            BCSL   :psSkip
-            clc
-            adc    #51               ; bullet entries: 51-61
-            sta    _Nbr_Shape
-            brl    :psProject
-
-:psExplo    lda    ObjArray+S_Profondeur,x
-            cmp    #11               ; Explo has 11 entries (depths 0-10)
-            BCSL   :psSkip
-            clc
-            adc    #40               ; Explo entries: 40-50
-            sta    _Nbr_Shape
-            brl    :psProject
-
-:psShip     lda    ObjArray+S_Profondeur,x
-            cmp    #15               ; Ship has 15 entries (depths 0-14)
-            BCSL   :psSkip
-            clc
-            adc    #92               ; Ship entries: 92-106
-            sta    _Nbr_Shape
-            brl    :psProject
-
-:psTrident  lda    ObjArray+S_Profondeur,x
-            cmp    #9                ; Trident has 9 entries (depths 0-8)
-            bcc    :psTrOk
-            lda    #8                ; clamp far depths to smallest frame
-:psTrOk     clc
-            adc    #107              ; Trident entries: 107-115
-            sta    _Nbr_Shape
-            brl    :psProject
-
-:psRobot    lda    ObjArray+S_Profondeur,x
-            cmp    #15               ; Robot has 15 entries (depths 0-14)
-            BCSL   :psSkip
-            clc
-            adc    #116              ; Robot entries: 116-130
+            adc    _siBase
             sta    _Nbr_Shape
 
 :psProject  ; === Horizontal projection ===
@@ -1834,6 +2063,17 @@ _Colonne_Shape ds  2
 _altOffset  ds  2
 _screenRow  ds  2
 _tempAlt    ds  2
+_siIdx      ds  2               ; ShapeInfo index temp
+_siBase     ds  2               ; ShapeInfo: baseShape
+_siMaxAnim  ds  2               ; ShapeInfo: maxDepth (low) | numAnim (high)
+_siSpeed    ds  2               ; ShapeInfo: animSpeed
+_siDepth    ds  2               ; clamped depth
+_siTemp     ds  2               ; temp for anim calc
+_siAnim     ds  2               ; numAnim extracted
+_pathPtr    ds  2               ; current path table address
+_pathFrame  ds  2               ; current frame in path
+_pathSlot   ds  2               ; enemy slot index (word offset into PathPtr/PathFrame)
+_pathDataOfs ds 2               ; computed offset to current path frame data
 
 ; =====================================================================
 ; SetupLoadPalette — minimal palette for load indicator bar
@@ -2719,6 +2959,26 @@ Tbl_Robot
             da     $1D8E,$05,$04    ; depth 14: 8x5
 
 ; =====================================================================
+; ShapeInfo — data-driven shape lookup table
+; 6 bytes per entry: baseShape (word), maxDepth|numAnim (word), animSpeed (word)
+;   baseShape: first compiled shape # for this type
+;   maxDepth:  number of depth entries (low byte)
+;   numAnim:   number of animation frames at depth 0 (high byte)
+;   animSpeed: FrameTimer right-shift count (1=every 2, 2=every 4, 3=every 8)
+; Index: 0=tree, 1=rock, 2=bush, 3=bullet, 4=explo, 5=ship, 6=robot, 7=trident
+; =====================================================================
+ShapeInfo
+;          baseShape, numAnim*256+maxDepth, animSpeed
+            da     24,0*256+16,0      ; tree:    base 24, 16 depths, 0 anim
+            da     62,0*256+8,0       ; rock:    base 62, 8 depths,  0 anim
+            da     78,0*256+14,0      ; bush:    base 78, 14 depths, 0 anim
+            da     51,0*256+11,0      ; bullet:  base 51, 11 depths, 0 anim
+            da     40,0*256+11,0      ; explo:   base 40, 11 depths, 0 anim
+            da     92,0*256+15,0      ; ship:    base 92, 15 depths, 0 anim
+            da     116,0*256+15,0     ; robot:   base 116, 15 depths, 0 anim
+            da     107,0*256+9,0      ; trident: base 107, 9 depths, 0 anim (TODO: 3 anim)
+
+; =====================================================================
 ; Asset table
 ; =====================================================================
 AssetTbl
@@ -2989,14 +3249,17 @@ V_X          ds   2                  ; lateral scroll velocity (signed)
 ; Table_Vitesse — lateral scroll speed from Harrier X position
 ; Mouse: HarrierCol/2 → index 0-63. 64 entries.
 Table_Vitesse
-            ds    7,$FD               ; far left: speed -3
-            ds    7,$FE               ; speed -2
-            ds    7,$FF               ; speed -1
-            ds    14,$00              ; center: no scroll
-            ds    7,$01               ; speed +1
-            ds    7,$02               ; speed +2
-            ds    7,$03               ; far right: speed +3
-            ds    2,$03               ; padding to cover max index
+;             center=32, symmetric ±
+            ds    6,$FD               ;  0- 5: speed -3
+            ds    6,$FE               ;  6-11: speed -2
+            ds    6,$FF               ; 12-17: speed -1
+            ds    14,$00              ; 18-31: no scroll
+;           --- center (index 32) ---
+            ds    14,$00              ; 32-45: no scroll
+            ds    6,$01               ; 46-51: speed +1
+            ds    6,$02               ; 52-57: speed +2
+            ds    6,$03               ; 58-63: speed +3
+            ds    4,$03               ; 64-67: padding
 
 ; Table_Ciel — sky gradient palette assignments per row
 ; Read from horizon upward. Arcade Stage 1: green near mountains → lavender.
@@ -3023,6 +3286,15 @@ ObjArray    ds     MAX_OBJECTS*OBJ_SIZE
 WaveTimer   da     0                ; 0 = spawn wave immediately on first frame
 WaveType    da     0                ; 0=ships, 1=robot, 2=tridents
 ShipMoveCount da   0                ; (unused, kept for alignment)
+
+; =====================================================================
+; Path-based movement state — 4 enemy slots (8-11)
+; PathPtr=0 means use old depth-indexed curves.
+; PathPtr!=0 points to a path table (relative to PathTable base).
+; =====================================================================
+NUM_ENEMY_SLOTS equ 4
+PathPtr     ds     NUM_ENEMY_SLOTS*2   ; path table address (0=legacy mode)
+PathFrame   ds     NUM_ENEMY_SLOTS*2   ; current frame within path
 
 ; Ship altitude curve indexed by depth (0=close, 14=far)
 ; Low at horizon, rises to peak mid-flight, descends as it passes player
@@ -3058,6 +3330,15 @@ WaveShipDir
             da     $FF00            ; ship 2: drift left
             da     $FF00            ; ship 3: drift left
 
+; Path stagger: starting PathFrame per ship for "following" effect
+; Higher = starts moving sooner (less padding to wait through)
+; Word table — indexed by Y (0,2,4,6)
+PathStagger
+            da     9               ; ship 0: starts immediately
+            da     6               ; ship 1: 3 frames behind
+            da     3               ; ship 2: 6 frames behind
+            da     0               ; ship 3: 9 frames behind
+
 ; Ship horizontal velocity curve indexed by depth (0=close, 14=far)
 ; Magnitude only — direction comes from WaveShipDir
 ; Starts slow at horizon, accelerates as ships get closer
@@ -3077,6 +3358,60 @@ ShipXCurve
             dfb    $01              ; depth 12
             dfb    $01              ; depth 13
             dfb    $00              ; depth 14: stationary at spawn
+
+; =====================================================================
+; Path tables — time-indexed enemy movement
+; Format: byte 0 = numFrames, then 3 bytes per frame:
+;   dHori (signed byte), dDepth (signed byte), altitude (unsigned byte)
+; =====================================================================
+
+; Arcade Stage 1 ships: fly right across screen, then dive toward player
+; Starts at depth 10 (Decalage_Y=6) for visible horizontal movement.
+; 38 frames total. First 9 frames are padding for stagger timing.
+; Ships spawn staggered: PathFrame = 9/6/3/0 for following effect.
+Path_ArcadeShips
+            dfb    38               ; numFrames
+            ; -- Padding: hold position (9 frames for stagger) --
+            dfb    0,0,$50          ; frame 0
+            dfb    0,0,$50          ; frame 1
+            dfb    0,0,$50          ; frame 2
+            dfb    0,0,$50          ; frame 3
+            dfb    0,0,$50          ; frame 4
+            dfb    0,0,$50          ; frame 5
+            dfb    0,0,$50          ; frame 6
+            dfb    0,0,$50          ; frame 7
+            dfb    0,0,$50          ; frame 8
+            ; -- Phase 1: fly right at constant depth 10 (19 frames) --
+            dfb    8,0,$50          ; frame 9
+            dfb    8,0,$50          ; frame 10
+            dfb    8,0,$50          ; frame 11
+            dfb    8,0,$50          ; frame 12
+            dfb    8,0,$50          ; frame 13
+            dfb    8,0,$50          ; frame 14
+            dfb    8,0,$50          ; frame 15
+            dfb    8,0,$50          ; frame 16
+            dfb    8,0,$50          ; frame 17
+            dfb    8,0,$50          ; frame 18
+            dfb    8,0,$50          ; frame 19
+            dfb    8,0,$50          ; frame 20
+            dfb    8,0,$50          ; frame 21
+            dfb    8,0,$4E          ; frame 22
+            dfb    8,0,$4C          ; frame 23
+            dfb    8,0,$4A          ; frame 24
+            dfb    8,0,$48          ; frame 25
+            dfb    8,0,$46          ; frame 26
+            dfb    8,0,$44          ; frame 27
+            ; -- Phase 2: dive toward player, gentle curve (10 frames) --
+            dfb    4,$FF,$40        ; frame 28: dDepth=-1, still drifting right
+            dfb    2,$FF,$3C        ; frame 29: slowing
+            dfb    0,$FF,$38        ; frame 30: straight
+            dfb    $FE,$FF,$34      ; frame 31: dHori=-2, gentle left
+            dfb    $FC,$FF,$30      ; frame 32: dHori=-4
+            dfb    $FC,$FF,$2C      ; frame 33: dHori=-4
+            dfb    $FA,$FF,$28      ; frame 34: dHori=-6
+            dfb    $FA,$FF,$24      ; frame 35: dHori=-6
+            dfb    $F8,$FF,$20      ; frame 36: dHori=-8
+            dfb    $F8,$FF,$1C      ; frame 37: dHori=-8
 
 ; =====================================================================
 ; Decalage_Y — perspective scaling per depth level (FTA's SPACE.S)
