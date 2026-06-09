@@ -161,13 +161,13 @@ Taille          equ  16
             beq    :alive
 
             ; --- Death state: skip input, play death animation ---
-            ; Still allow ESC
-            jsr    HandleInput
+            ; Check ESC only (no mouse movement)
+            jsr    CheckESC
             lda    QuitFlag
             BNEL   _quit
 
-            ; Keep scenery moving during death
-            jsr    Shape_Action
+            ; Freeze: no scenery movement, no scroll
+            stz    V_X
 
             bra    :skipAlive
 
@@ -185,8 +185,6 @@ Taille          equ  16
 
             ; Check for shooting
             jsr    Tir_Action
-
-:skipAlive
 
             ; Lateral ground scroll based on Harrier's X position
             ; FTA: Table_Vitesse[COL] gives speed -3..+3
@@ -207,6 +205,8 @@ Taille          equ  16
             adc    V_X
             sta    Coordonnee_X
 
+:skipAlive
+
             ; Shift all objects by V_X so they track with the camera
             ; This makes lateral scrolling purely visual (perspective only)
             lda    V_X
@@ -226,7 +226,9 @@ Taille          equ  16
             bcc    :shiftLoop
 :noShift
 
-            ; Advance ground scroll (forward motion)
+            ; Advance ground scroll (forward motion) — skip during death
+            lda    PlayerDead
+            bne    :noScroll
             sep    #$20
             lda    Coordonnee_Y
             sec
@@ -236,6 +238,7 @@ Taille          equ  16
             adc    #30                ; wrap into 0-29 range
 :yok        sta    Coordonnee_Y
             rep    #$20
+:noScroll
 
             ; --- Inhibit SHR shadowing ---
             ; All writes to aux RAM are invisible to the display.
@@ -928,9 +931,25 @@ Coordonnee_Y da    0
 ; Mouse sets HarrierCol/HarrierRow directly (analog position).
 ; ESC key still quits.
 ; =====================================================================
+CheckESC
+            stz    QuitFlag
+            sep    #$20
+            ldal   KBD_DATA
+            bpl    :ceNone
+            and    #$7F
+            stal   KBD_STROBE
+            cmp    #$1B
+            bne    :ceNone
+            rep    #$20
+            lda    #1
+            sta    QuitFlag
+            rts
+:ceNone     rep    #$20
+            rts
+
 HandleInput
             stz    QuitFlag
-            jsr    READ_MOUSE      ; TEMP: skip mouse to test keyboard
+            jsr    READ_MOUSE
 
             ; Check keys (all 8-bit compares before any REP #$20)
             sep    #$20
