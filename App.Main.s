@@ -1118,6 +1118,7 @@ InitObjects
             lda    #0
 :clrPath    sta    PathPtr,x
             sta    PathFrame,x
+            sta    LingerTimer,x
             inx
             inx
             cpx    #NUM_ENEMY_SLOTS*2
@@ -1290,7 +1291,30 @@ Shape_Action
             beq    :enMove
             cmp    #ROBOT_NATURE
             BNEL   :enNext
-:enMove
+
+            ; --- Check if lingering at depth 0 ---
+:enMove     stx    _tempAlt
+            txa
+            sec
+            sbc    #ENEMY_START*OBJ_SIZE
+            lsr
+            lsr                     ; /4 → slot word index
+            tay
+            ldx    _tempAlt
+            lda    LingerTimer,y
+            beq    :enNoLinger      ; 0 = not lingering, do normal movement
+            ; Lingering: count down, deactivate when done
+            dec
+            sta    LingerTimer,y
+            bne    :enStayD0
+            ; Timer expired → deactivate
+            lda    #$FFFF
+            sta    ObjArray+S_Profondeur,x
+            brl    :enNext
+:enStayD0   brl    :enNext          ; stay at depth 0, animation handles display
+
+            ; --- Normal movement ---
+:enNoLinger
             ; Robots walk straight — skip drift and altitude curve
             lda    ObjArray+S_Nature,x
             and    #$00FF
@@ -1327,8 +1351,50 @@ Shape_Action
             lda    ObjArray+S_Profondeur,x
             sec
             sbc    _tempAlt         ; depth -= speed
-            bpl    :enAlive
-            lda    #$FFFF          ; passed player → deactivate
+            bmi    :enDeact
+            bne    :enAlive
+            ; Depth just hit 0 — compute linger from ShapeInfo
+            sta    ObjArray+S_Profondeur,x  ; store 0
+            ; 1) Look up ShapeInfo index for this nature
+            lda    ObjArray+S_Nature,x
+            and    #$00FF
+            cmp    #$80
+            bcc    :enDeact         ; scenery natures → deactivate
+            sec
+            sbc    #$81-3           ; $81→3, $82→4, etc.
+            asl
+            sta    _siIdx
+            asl
+            clc
+            adc    _siIdx           ; ×6 = ShapeInfo offset
+            tay
+            ; 2) Check numAnim
+            lda    ShapeInfo+2,y    ; high byte = numAnim
+            and    #$FF00
+            beq    :enDeact         ; numAnim=0 → deactivate
+            ; 3) Linger = 2 × PINGPONG_LEN × (1<<speed)
+            lda    ShapeInfo+4,y    ; animSpeed
+            and    #$00FF
+            tay                     ; Y = shift count
+            lda    #PINGPONG_LEN*2  ; 2 full ping-pong cycles
+:enShift    dey
+            bmi    :enShifted
+            asl                     ; ×2 per speed level
+            bra    :enShift
+:enShifted  sta    _siTemp          ; linger frame count
+            ; 4) Compute slot index and store linger
+            stx    _siIdx
+            txa
+            sec
+            sbc    #ENEMY_START*OBJ_SIZE
+            lsr
+            lsr                     ; /4 → word index
+            tay
+            lda    _siTemp
+            sta    LingerTimer,y
+            ldx    _siIdx
+            brl    :enNext
+:enDeact    lda    #$FFFF          ; passed player → deactivate
             sta    ObjArray+S_Profondeur,x
             brl    :enNext
 :enAlive    sta    ObjArray+S_Profondeur,x
@@ -1470,6 +1536,10 @@ Shape_Action
             sta    PathFrame+2
             sta    PathFrame+4
             sta    PathFrame+6
+            sta    LingerTimer+0
+            sta    LingerTimer+2
+            sta    LingerTimer+4
+            sta    LingerTimer+6
             ; Cycle wave type: 0=ships, 1=robot, 2=tridents
             lda    WaveType
             inc
@@ -1508,14 +1578,14 @@ Shape_Action
             clc
             adc    #$20              ; right of center
             sta    ObjArray+S_Coor_Hori,x
-            bra    :wvDone
+            brl    :wvDone
             ; --- Ship wave: spawn 4 ships with path-based movement ---
 :wvShips    ldy    #0               ; ship counter (0,2,4,6)
 :wvLoop     lda    #$0100+SHIP_NATURE
             sta    ObjArray+S_Nature,x
             lda    #10              ; start at depth 10 (visible size)
             sta    ObjArray+S_Profondeur,x
-            lda    #$0050           ; altitude $50, no direction byte
+            lda    #$00C0           ; altitude $C0, no direction byte
             sta    ObjArray+S_Altitude,x
             ; All ships start far left of screen
             lda    Coordonnee_X
@@ -1552,9 +1622,14 @@ Shape_Action
             sta    ObjArray+S_Nature,x
             lda    #14
             sta    ObjArray+S_Profondeur,x
-            ; Flying: altitude from curve + direction
-            lda    ShipAltCurve+14
+            ; Flying: per-trident altitude (triangle formation)
+            phy
+            tya
+            lsr                     ; Y/2 = byte index into TridentAlt
+            tay
+            lda    TridentAlt,y
             and    #$00FF
+            ply
             ora    WaveShipDir,y
             sta    ObjArray+S_Altitude,x
             ; Staggered horizontal
@@ -1729,30 +1804,54 @@ Tir_Action
             lda    #BULLET_NATURE
             sta    ObjArray+S_Nature,x
             ; Altitude: pixels above ground, scaled for /32 in Print_Shape
-            ; ground_row at depth 0 ≈ Ligne_Damier + 26
-            ; raw = ground_row - HarrierRow, then *3/4 to compensate *40/32
+            ; ground_row at depth 0 ≈ Ligne_Damier + 36 (Decalage_Y[0]=56, sprite height ~20)
+            ; raw = ground_row - HarrierRow, then *4/7 to compensate *56/32
             lda    Ligne_Damier
             clc
-            adc    #26
+            adc    #36
             sec
             sbc    HarrierRow
             and    #$FF
+            ; Approximate *4/7: shift right 1 then subtract shift right 3
+            ; *4/7 ≈ 0.571; *1/2 + *1/16 = 0.5625 (close enough)
             pha                       ; save raw
-            lsr
-            lsr                       ; raw/4
+            lsr                       ; raw/2
             sta    ObjArray+S_Altitude,x ; temp
-            pla                       ; raw
-            sec
-            sbc    ObjArray+S_Altitude,x ; raw - raw/4 = raw*3/4
+            pla
+            lsr
+            lsr
+            lsr
+            lsr                       ; raw/16
+            clc
+            adc    ObjArray+S_Altitude,x ; raw/2 + raw/16 ≈ raw*9/16
             sta    ObjArray+S_Altitude,x
             ; Horizontal: convert screen delta to world coords
-            ; Projection multiplies by 2.5 at depth 0, so divide by ~2
+            ; Projection = delta * Decalage_Y[0] / 16 = delta * 56/16 = delta * 3.5
+            ; Inverse: world = screen_delta * 16 / 56 ≈ screen_delta * 2/7
+            ; Approx 2/7 ≈ 0.286: use (delta/4) + (delta/32) ≈ 0.281
             lda    HarrierCol
             and    #$FF
             sec
             sbc    #$40              ; signed screen delta from center
+            sta    _tempAlt          ; save signed delta
             cmp    #$8000
-            ror                       ; arithmetic shift right = signed /2
+            ror                       ; /2
+            cmp    #$8000
+            ror                       ; /4 (arithmetic)
+            sta    ObjArray+S_Coor_Hori,x ; temp
+            lda    _tempAlt
+            cmp    #$8000
+            ror
+            cmp    #$8000
+            ror
+            cmp    #$8000
+            ror
+            cmp    #$8000
+            ror
+            cmp    #$8000
+            ror                       ; /32 (arithmetic)
+            clc
+            adc    ObjArray+S_Coor_Hori,x ; /4 + /32 ≈ /3.5
             clc
             adc    Coordonnee_X
             sta    ObjArray+S_Coor_Hori,x
@@ -1822,7 +1921,9 @@ Print_Shape
             lda    _siDepth
             bne    :psNoAnim        ; only animate at depth 0
 
-            ; Animated: shape = base + (FrameTimer / speed % numAnim)
+            ; Ping-pong with delay: table-driven
+            ; Sequence: 0,1,2,3,3,3,2,1  (period=8, hold 3 extra at peak)
+            ; Index = (FrameTimer >> speed) % PingPongLen
             lda    FrameTimer
             ldy    _siSpeed
             and    #$00FF
@@ -1831,19 +1932,16 @@ Print_Shape
             lsr
             bra    :psShiftSpd
 :psShifted  ; A = FrameTimer >> speed
-            sta    _siTemp
-            ; Modulo numAnim: repeated subtraction
-            lda    _siMaxAnim
-            xba                     ; numAnim → low byte
-            and    #$00FF
-            sta    _siAnim
-            lda    _siTemp
-:psMod      cmp    _siAnim
+            ; Modulo PingPongLen
+:psMod      cmp    #PINGPONG_LEN
             bcc    :psModDone
             sec
-            sbc    _siAnim
+            sbc    #PINGPONG_LEN
             bra    :psMod
-:psModDone  clc
+:psModDone  tay
+            lda    PingPongTbl,y
+            and    #$00FF
+            clc
             adc    _siBase
             sta    _Nbr_Shape
             brl    :psProject
@@ -1896,7 +1994,8 @@ Print_Shape
             sta    _Colonne_Shape
 
             ; === Altitude offset (16-bit, before entering 8-bit section) ===
-            ; alt_pixels = altitude * Decalage_Y[depth] / 32
+            ; alt_pixels = altitude * scale / 32
+            ; scale = Decalage_Y[depth], with floor of 12 for flying enemies only
             ldx    _Exploreur
             lda    ObjArray+S_Altitude,x
             and    #$00FF
@@ -1905,7 +2004,15 @@ Print_Shape
             pha                    ; 8-bit altitude
             ldx    _Profondeur
             lda    Decalage_Y,x
-            tay
+            ; Only apply altitude floor for flying enemies (nature >= SHIP_NATURE)
+            ldx    _Exploreur
+            ldy    ObjArray+S_Nature,x
+            cpy    #SHIP_NATURE
+            bcc    :altScaleOk      ; bullets/scenery: use natural perspective
+            cmp    #12
+            bcs    :altScaleOk
+            lda    #12              ; flying enemies: floor prevents horizon crush
+:altScaleOk tay
             pla
             jsr    MULTI          ; A(8) × Y(8) → A(16)
             mx     %00
@@ -1932,7 +2039,7 @@ Print_Shape
             sbc    _altOffset      ; subtract altitude (lifts airborne objects)
             ; Row bounds check
             cmp    #200
-            bcs    :psSkip8        ; skip if row >= 200 (unsigned wraps too)
+            BCSL   :psSkip8        ; skip if row >= 200 (unsigned wraps too)
 
             rep    #$30
             and    #$00FF
@@ -1941,19 +2048,32 @@ Print_Shape
 
             ; --- Player-enemy collision (uses screen coords) ---
             lda    PlayerDead
-            bne    :noPlHit        ; already dead
+            BNEL   :noPlHit        ; already dead
             lda    _Profondeur
             cmp    #2
             bcs    :noPlHit        ; only check depth 0-1
             ldx    _Exploreur
             lda    ObjArray+S_Nature,x
             and    #$00FF
+            beq    :plhTree        ; 0 = tree (obstacle)
+            cmp    #1
+            beq    :plhRock        ; 1 = rock (obstacle)
             cmp    #SHIP_NATURE
             beq    :plhChk
             cmp    #ROBOT_NATURE
             beq    :plhChk
             cmp    #TRIDENT_NATURE
+            beq    :plhChk
+            bra    :noPlHit
+:plhTree    ; Trees: only at depth 0 (very close) and on ground
+            lda    _Profondeur
             bne    :noPlHit
+            lda    HarrierRow
+            cmp    #120             ; only if harrier is low (on ground)
+            bcc    :noPlHit
+            bra    :plhChk
+:plhRock    ; Rocks: check depth 0-1, altitude overlap with harrier
+            bra    :plhChk
 :plhChk     ; Screen column overlap
             lda    _Colonne_Shape
             and    #$00FF
@@ -1980,9 +2100,7 @@ Print_Shape
             sta    DeathTimer
             lda    #13
             sta    Shape_Man
-            ; Kill this enemy
-            lda    #$FFFF
-            sta    ObjArray+S_Profondeur,x
+            ; Object stays — only Harrier dies
 :noPlHit
             ldx    _screenRow      ; restore screen row into X
             lda    _Nbr_Shape      ; A = shape number
@@ -2995,7 +3113,12 @@ ShapeInfo
             da     40,0*256+11,0      ; explo:   base 40, 11 depths, 0 anim
             da     92,0*256+15,0      ; ship:    base 92, 15 depths, 0 anim
             da     116,0*256+15,0     ; robot:   base 116, 15 depths, 0 anim
-            da     107,0*256+9,0      ; trident: base 107, 9 depths, 0 anim (TODO: 3 anim)
+            da     107,4*256+5,2      ; trident: base 107, 5 depths, 4 anim, speed 2
+
+; Ping-pong animation table: 0,1,2,3 with delay at peak before reversing
+; Sequence: 0,1,2,3,3,3,2,1  (hold frame 3 for 3 ticks, then reverse)
+PINGPONG_LEN equ 8
+PingPongTbl dfb    0,1,2,3,3,3,2,1
 
 ; =====================================================================
 ; Asset table
@@ -3314,6 +3437,7 @@ ShipMoveCount da   0                ; (unused, kept for alignment)
 NUM_ENEMY_SLOTS equ 4
 PathPtr     ds     NUM_ENEMY_SLOTS*2   ; path table address (0=legacy mode)
 PathFrame   ds     NUM_ENEMY_SLOTS*2   ; current frame within path
+LingerTimer ds     NUM_ENEMY_SLOTS*2   ; frames remaining at depth 0 (0=not lingering)
 
 ; Ship altitude curve indexed by depth (0=close, 14=far)
 ; Low at horizon, rises to peak mid-flight, descends as it passes player
@@ -3340,6 +3464,12 @@ WaveShipHori
             da     $FFE8            ; ship 1: -24 (center-left)
             da     $0018            ; ship 2: +24 (center-right)
             da     $0030            ; ship 3: +48 (right)
+
+; Trident formation: per-trident spawn altitude (triangle: middle is higher)
+TridentAlt
+            dfb    $2A              ; trident 0 (left):   same as ShipAltCurve[14]
+            dfb    $50              ; trident 1 (middle): raised
+            dfb    $2A              ; trident 2 (right):  same
 
 ; Wave formation: direction sign (stored in high byte of S_Altitude)
 ; $0100 = drift right, $FF00 = drift left
@@ -3391,52 +3521,52 @@ ShipXCurve
 Path_ArcadeShips
             dfb    38               ; numFrames
             ; -- Padding: hold position (9 frames for stagger) --
-            dfb    0,0,$50          ; frame 0
-            dfb    0,0,$50          ; frame 1
-            dfb    0,0,$50          ; frame 2
-            dfb    0,0,$50          ; frame 3
-            dfb    0,0,$50          ; frame 4
-            dfb    0,0,$50          ; frame 5
-            dfb    0,0,$50          ; frame 6
-            dfb    0,0,$50          ; frame 7
-            dfb    0,0,$50          ; frame 8
+            dfb    0,0,$C0          ; frame 0
+            dfb    0,0,$C0          ; frame 1
+            dfb    0,0,$C0          ; frame 2
+            dfb    0,0,$C0          ; frame 3
+            dfb    0,0,$C0          ; frame 4
+            dfb    0,0,$C0          ; frame 5
+            dfb    0,0,$C0          ; frame 6
+            dfb    0,0,$C0          ; frame 7
+            dfb    0,0,$C0          ; frame 8
             ; -- Phase 1: fly right at constant depth 10 (19 frames) --
-            dfb    8,0,$50          ; frame 9
-            dfb    8,0,$50          ; frame 10
-            dfb    8,0,$50          ; frame 11
-            dfb    8,0,$50          ; frame 12
-            dfb    8,0,$50          ; frame 13
-            dfb    8,0,$50          ; frame 14
-            dfb    8,0,$50          ; frame 15
-            dfb    8,0,$50          ; frame 16
-            dfb    8,0,$50          ; frame 17
-            dfb    8,0,$50          ; frame 18
-            dfb    8,0,$50          ; frame 19
-            dfb    8,0,$50          ; frame 20
-            dfb    8,0,$50          ; frame 21
-            dfb    8,0,$4E          ; frame 22
-            dfb    8,0,$4C          ; frame 23
-            dfb    8,0,$4A          ; frame 24
-            dfb    8,0,$48          ; frame 25
-            dfb    8,0,$46          ; frame 26
-            dfb    8,0,$44          ; frame 27
+            dfb    8,0,$C0          ; frame 9
+            dfb    8,0,$C0          ; frame 10
+            dfb    8,0,$C0          ; frame 11
+            dfb    8,0,$C0          ; frame 12
+            dfb    8,0,$C0          ; frame 13
+            dfb    8,0,$C0          ; frame 14
+            dfb    8,0,$C0          ; frame 15
+            dfb    8,0,$C0          ; frame 16
+            dfb    8,0,$C0          ; frame 17
+            dfb    8,0,$C0          ; frame 18
+            dfb    8,0,$C0          ; frame 19
+            dfb    8,0,$C0          ; frame 20
+            dfb    8,0,$C0          ; frame 21
+            dfb    8,0,$B0          ; frame 22
+            dfb    8,0,$A0          ; frame 23
+            dfb    8,0,$90          ; frame 24
+            dfb    8,0,$80          ; frame 25
+            dfb    8,0,$70          ; frame 26
+            dfb    8,0,$60          ; frame 27
             ; -- Phase 2: dive toward player, gentle curve (10 frames) --
-            dfb    4,$FF,$40        ; frame 28: dDepth=-1, still drifting right
-            dfb    2,$FF,$3C        ; frame 29: slowing
-            dfb    0,$FF,$38        ; frame 30: straight
-            dfb    $FE,$FF,$34      ; frame 31: dHori=-2, gentle left
+            dfb    4,$FF,$55        ; frame 28: dDepth=-1, still drifting right
+            dfb    2,$FF,$4A        ; frame 29: slowing
+            dfb    0,$FF,$40        ; frame 30: straight
+            dfb    $FE,$FF,$38      ; frame 31: dHori=-2, gentle left
             dfb    $FC,$FF,$30      ; frame 32: dHori=-4
-            dfb    $FC,$FF,$2C      ; frame 33: dHori=-4
-            dfb    $FA,$FF,$28      ; frame 34: dHori=-6
-            dfb    $FA,$FF,$24      ; frame 35: dHori=-6
-            dfb    $F8,$FF,$20      ; frame 36: dHori=-8
-            dfb    $F8,$FF,$1C      ; frame 37: dHori=-8
+            dfb    $FC,$FF,$28      ; frame 33: dHori=-4
+            dfb    $FA,$FF,$22      ; frame 34: dHori=-6
+            dfb    $FA,$FF,$1C      ; frame 35: dHori=-6
+            dfb    $F8,$FF,$16      ; frame 36: dHori=-8
+            dfb    $F8,$FF,$10      ; frame 37: dHori=-8
 
 ; =====================================================================
 ; Decalage_Y — perspective scaling per depth level (FTA's SPACE.S)
 ; Index by depth (0=near, 15=far). Value = rows below horizon.
 ; =====================================================================
-Decalage_Y  dfb    40,32,26,22,18,15,13,11,9,7,6,5,4,3,2,1
+Decalage_Y  dfb    56,44,34,28,22,18,15,12,10,8,6,5,4,3,2,1
 
 ; =====================================================================
 ; Shape_Hauteur — sprite height (rows) indexed by TABLE_ROUT entry
