@@ -61,6 +61,7 @@ Der_Shape       equ  $427004
 Mid_Shape       equ  $429004
 Back_Shape      equ  $42B004
 Robot_Shape     equ  $42C004
+TirAnim_Shape   equ  $42E004
 Sidebar_Data    equ  $430000
 
 ; === Shape counts ===
@@ -73,6 +74,7 @@ Nb_Buisson      equ  14
 Nb_Ship         equ  15
 Nb_Trident      equ  9
 Nb_Robot        equ  15
+Nb_TirAnim      equ  15
 Nb_Shape        equ  32
 Taille          equ  16
 
@@ -351,6 +353,15 @@ _DrawMan    equ    *-3                ; points to the 3-byte JSL operand
             rep    #$20
             bra    :flashDone
 :noFlash    sep    #$20
+            rep    #$20
+            lda    Invincible
+            beq    :normBord
+            sep    #$20
+            lda    #$0C              ; green border = invincible
+            stal   $E0C034
+            rep    #$20
+            bra    :flashDone
+:normBord   sep    #$20
             lda    #$00              ; black border (normal)
             stal   $E0C034
             rep    #$20
@@ -965,6 +976,15 @@ HandleInput
             beq    :nextStg
             cmp    #'n'
             beq    :nextStg
+            cmp    #'I'              ; 'I' = toggle invincibility
+            beq    :togInv
+            cmp    #'i'
+            beq    :togInv
+            bra    :noKey
+:togInv     rep    #$20
+            lda    Invincible
+            eor    #1
+            sta    Invincible
             bra    :noKey
 :doFire     rep    #$20
             lda    #1
@@ -1079,12 +1099,13 @@ READ_MOUSE
 
 MouseTmp    ds    2                  ; temp for sign-extension
 FireFlag    ds    2                  ; 1 = fire requested (spacebar)
+Invincible  da    0                  ; 1 = invincible (toggle with 'I')
 
 ; =====================================================================
 ; Object System Constants
 ; =====================================================================
 OBJ_SIZE     equ  8          ; bytes per object slot
-MAX_OBJECTS  equ  16         ; max simultaneous objects
+MAX_OBJECTS  equ  20         ; max simultaneous objects (16 orig + 4 enemy bullets)
 ; Object field offsets within each slot
 S_Coor_Hori  equ  0          ; horizontal world coordinate (16-bit)
 S_Profondeur equ  2          ; depth 0-15, $FFFF=inactive
@@ -1093,12 +1114,14 @@ S_Altitude   equ  6          ; vertical altitude (0=ground)
 
 SCENERY_END   equ  8          ; slots 0-7: scenery (tree/rock/bush)
 ENEMY_START   equ  8          ; slots 8-11: enemies (ship/trident)
-BULLET_START  equ  12         ; slots 12-15: bullets
+BULLET_START  equ  12         ; slots 12-15: player bullets
+EBULLET_START equ  16         ; slots 16-19: enemy bullets
 BULLET_NATURE equ  $81        ; FTA's bullet nature code
 EXPLO_NATURE  equ  $82        ; explosion (dying enemy)
 SHIP_NATURE   equ  $83        ; FTA's ship nature code
 ROBOT_NATURE  equ  $84        ; walking robot enemy
 TRIDENT_NATURE equ  $85       ; spinning trident enemy
+EBULLET_NATURE equ  $86       ; enemy bullet (animated TirAnim)
 
 ; =====================================================================
 ; InitObjects — mark all object slots inactive
@@ -1123,7 +1146,16 @@ InitObjects
             inx
             cpx    #NUM_ENEMY_SLOTS*2
             bcc    :clrPath
-
+            ; Clear enemy bullet velocity arrays
+            ldx    #0
+:clrEB      sta    EBulletDAlt,x
+            sta    EBulletTimer,x
+            sta    EBulletScrX,x
+            sta    EBulletScrDX,x
+            inx
+            inx
+            cpx    #NUM_EBULLET_SLOTS*2
+            bcc    :clrEB
             ; Pre-seed scenery at staggered depths so they don't all
             ; pop in at once on frame 1
             ldx    #0
@@ -1485,6 +1517,10 @@ Shape_Action
             inc
             sta    PathFrame,y
             sta    _pathFrame       ; save new count
+
+            ; --- Check if this frame triggers enemy bullet ---
+            jsr    CheckFireFrame
+
             ; Compare against numFrames (byte 0 of path)
             ldy    _pathPtr
             lda    |0,y             ; read numFrames
@@ -1647,7 +1683,7 @@ Shape_Action
             bcc    :wvTrLoop
 
 :wvDone
-            ; --- Bullet slots (12-15): move toward horizon ---
+            ; --- Player bullet slots (12-15): move toward horizon ---
             ldx    #BULLET_START*OBJ_SIZE
 :saLoop2    lda    ObjArray+S_Profondeur,x
             bmi    :saNext2        ; inactive
@@ -1660,8 +1696,95 @@ Shape_Action
             clc
             adc    #OBJ_SIZE
             tax
-            cpx    #MAX_OBJECTS*OBJ_SIZE
+            cpx    #EBULLET_START*OBJ_SIZE
             bcc    :saLoop2
+
+            jsr    TestEnemyBullet    ; DEBUG: spawn test bullet
+
+            ; --- Enemy bullet slots (16-19): timer-based depth ---
+EBUL_TICK   equ    2                ; frames between depth decrements
+            ldx    #EBULLET_START*OBJ_SIZE
+            ldy    #0               ; velocity/timer array index
+:ebLoop     lda    ObjArray+S_Profondeur,x
+            BMIL   :ebNext          ; inactive
+            ; Decrement timer; when 0, advance depth
+            lda    EBulletTimer,y
+            dec
+            bpl    :ebNoAdv
+            ; Timer expired — decrement depth
+            lda    ObjArray+S_Profondeur,x
+            dec
+            bmi    :ebKill          ; past player → deactivate
+            sta    ObjArray+S_Profondeur,x
+            lda    #EBUL_TICK-1     ; reset timer
+:ebNoAdv    sta    EBulletTimer,y
+            ; Apply altitude velocity every frame (smooth descent)
+            lda    ObjArray+S_Altitude,x
+            and    #$00FF
+            clc
+            adc    EBulletDAlt,y
+            bmi    :ebAltClamp
+            cmp    #$100
+            bcc    :ebAltOk
+:ebAltClamp lda    #0
+:ebAltOk    sta    ObjArray+S_Altitude,x
+            ; Screen-space horizontal movement (jitter-free)
+            ; Accumulate screen offset
+            lda    EBulletScrX,y
+            clc
+            adc    EBulletScrDX,y
+            sta    EBulletScrX,y
+            ; Convert screen offset to world X:
+            ;   worldDelta = screenDelta * 16 / Decalage_Y[depth]
+            ;   worldX = Coordonnee_X + worldDelta
+            ; Use reciprocal: worldDelta = screenDelta * EBInvDecal[depth] >> 8
+            sta    _ebSign          ; save signed screen offset
+            Inverse                  ; make positive
+            cmp    #$100
+            bcc    :ebXClOk
+            lda    #$FF
+:ebXClOk    sta    _ebAbs           ; |screenX| clamped to 255
+            stx    _ebSaveX
+            sty    _ebSaveY
+            ; Get current depth
+            lda    ObjArray+S_Profondeur,x
+            and    #$00FF
+            tax
+            sep    #$30
+            lda    EBInvDecal,x     ; reciprocal for this depth
+            tay                      ; Y = reciprocal
+            lda    _ebAbs           ; A = |screenX|
+            jsr    MULTI            ; A×Y → A (16-bit result)
+            mx     %00
+            lsr
+            lsr
+            lsr
+            lsr
+            lsr
+            lsr
+            lsr
+            lsr                      ; >> 8
+            ; Apply sign
+            ldx    _ebSign
+            bpl    :ebXPos
+            eor    #$FFFF
+            inc
+:ebXPos     clc
+            adc    Coordonnee_X
+            ldx    _ebSaveX
+            sta    ObjArray+S_Coor_Hori,x
+            ldy    _ebSaveY
+            bra    :ebNext
+:ebKill     lda    #$FFFF
+            sta    ObjArray+S_Profondeur,x
+:ebNext     txa
+            clc
+            adc    #OBJ_SIZE
+            tax
+            iny
+            iny
+            cpx    #MAX_OBJECTS*OBJ_SIZE
+            BCCL   :ebLoop
 
             ; --- Bullet-enemy collision detection ---
             jsr    CheckCollisions
@@ -1766,7 +1889,7 @@ CheckCollisions
             clc
             adc    #OBJ_SIZE
             tax
-            cpx    #MAX_OBJECTS*OBJ_SIZE
+            cpx    #EBULLET_START*OBJ_SIZE
             BCCL   :colBullet
 
             ; Player-enemy collision now handled in Print_Shape
@@ -1858,6 +1981,355 @@ Tir_Action
             rts
 
 ; =====================================================================
+; CheckFireFrame — check if current path frame triggers enemy bullet
+; Uses _pathFrame (just-advanced frame), _Exploreur (enemy ObjArray index)
+; Currently only ships have fire frames.
+; =====================================================================
+CheckFireFrame
+            rep    #$30
+            ldx    _Exploreur
+            lda    ObjArray+S_Nature,x
+            and    #$00FF
+            cmp    #SHIP_NATURE
+            bne    :cffDone          ; only ships fire for now
+            ; Scan ShipFireFrames for match
+            ldy    #0
+:cffScan    lda    ShipFireFrames,y
+            and    #$00FF
+            cmp    #$FF
+            beq    :cffDone          ; end of list
+            cmp    _pathFrame
+            beq    :cffFire
+            iny
+            bra    :cffScan
+:cffFire    jsr    SpawnEnemyBullet
+:cffDone    rts
+
+; =====================================================================
+; SpawnEnemyBullet — spawn bullet at enemy's position heading to player
+; Reads: _Exploreur (enemy slot ObjArray index)
+; Uses fractional depth for smooth movement
+; =====================================================================
+SpawnEnemyBullet
+            rep    #$30
+            ; Find a free enemy bullet slot (16-19)
+            ldx    #EBULLET_START*OBJ_SIZE
+            ldy    #0               ; velocity array index
+:sebFind    lda    ObjArray+S_Profondeur,x
+            bmi    :sebGot          ; $FFFF = free
+            txa
+            clc
+            adc    #OBJ_SIZE
+            tax
+            iny
+            iny
+            cpx    #MAX_OBJECTS*OBJ_SIZE
+            bcc    :sebFind
+            rts                      ; all slots full
+
+:sebGot     ; Copy enemy's position to bullet
+            stx    _sebSlot
+            sty    _sebVelIdx
+            ldx    _Exploreur
+            lda    ObjArray+S_Coor_Hori,x
+            sta    _sebEX
+            lda    ObjArray+S_Profondeur,x
+            sta    _sebEDepth
+            lda    ObjArray+S_Altitude,x
+            and    #$00FF
+            sta    _sebEAlt
+
+            ; Compute screen X offset of enemy:
+            ; screenX = (enemyX - Coordonnee_X) * Decalage_Y[depth] / 16
+            lda    _sebEX
+            sec
+            sbc    Coordonnee_X     ; signed world delta
+            sta    _sebDX           ; save sign
+            Inverse                  ; |delta|
+            cmp    #$100
+            bcc    :sebXOk
+            lda    #$FF
+:sebXOk     sep    #$30
+            pha
+            ldx    _sebEDepth
+            ldy    Decalage_Y,x     ; perspective scale
+            pla
+            jsr    MULTI
+            mx     %00
+            lsr
+            lsr
+            lsr
+            lsr                      ; /16 = screen columns
+            ldx    _sebDX
+            bpl    :sebSPos
+            eor    #$FFFF
+            inc
+:sebSPos    ; A = signed screen X offset from center
+            ldy    _sebVelIdx
+            sta    EBulletScrX,y     ; store screen position
+
+            ; screenDX = (playerScrX - enemyScrX) / totalFrames
+            ; playerScrX = HarrierCol - $40
+            sta    _sebDX           ; save enemyScrX (signed)
+            lda    HarrierCol
+            sec
+            sbc    #$40              ; player screen offset from center
+            sec
+            sbc    _sebDX            ; delta = playerScrX - enemyScrX
+            sta    _sebDelta         ; save signed delta
+            Inverse                  ; |delta|
+            cmp    #$100
+            bcc    :sebDXOk
+            lda    #$FF
+:sebDXOk    sep    #$30
+            pha
+            ldx    _sebEDepth
+            ldy    EBulRecip,x
+            pla
+            jsr    MULTI
+            mx     %00
+            lsr
+            lsr
+            lsr
+            lsr
+            lsr
+            lsr
+            lsr
+            lsr                      ; >> 8
+            ; Apply sign from delta
+            ldx    _sebDelta
+            bpl    :sebDXStore
+            eor    #$FFFF
+            inc
+:sebDXStore ldy    _sebVelIdx
+            sta    EBulletScrDX,y
+
+            ; Set up bullet object
+            ldx    _sebSlot
+            lda    _sebEX
+            sta    ObjArray+S_Coor_Hori,x
+            lda    _sebEDepth
+            sta    ObjArray+S_Profondeur,x
+            lda    #EBULLET_NATURE
+            sta    ObjArray+S_Nature,x
+            lda    _sebEAlt
+            sta    ObjArray+S_Altitude,x
+
+            ; Set depth approach timer
+            ldy    _sebVelIdx
+            lda    #EBUL_TICK-1
+            sta    EBulletTimer,y
+
+            ; Compute target altitude from player position
+            lda    Ligne_Damier
+            clc
+            adc    #56
+            sec
+            sbc    HarrierRow
+            bpl    :sebAltPos
+            lda    #0
+:sebAltPos  lsr
+            sta    _sebTargetAlt
+
+            ; Compute altitude velocity
+            jsr    CalcBulletAltVel
+            rts
+
+_sebSlot    ds  2
+_sebVelIdx  ds  2
+_sebEX      ds  2
+_sebEDepth  ds  2
+_sebEAlt    ds  2
+_sebTargetAlt ds 2
+_sebDX      ds  2
+_sebDelta   ds  2
+
+; =====================================================================
+; CalcBulletAltVel — compute altitude velocity for an enemy bullet
+; Input:  _sebEDepth = integer spawn depth (1-9)
+;         _sebEAlt   = altitude at spawn (unsigned)
+;         Y          = velocity array index (0, 2, 4, or 6)
+; Output: EBulletDAlt[Y] set
+; Horizontal is handled by per-depth X table now.
+; Input:  _sebEDepth = spawn depth
+;         _sebEAlt   = altitude at spawn (unsigned)
+;         _sebTargetAlt = target altitude at depth 0 (unsigned)
+;         Y          = velocity array index
+; Output: EBulletDAlt[Y] set
+; =====================================================================
+CalcBulletAltVel
+            rep    #$30
+            sty    _cbvIdx
+
+            ; DAlt = (targetAlt - spawnAlt) / totalFrames
+            ; delta = spawnAlt - targetAlt (positive = descend, negative = ascend)
+            lda    _sebEAlt
+            sec
+            sbc    _sebTargetAlt
+            sta    _cbvSign          ; save signed delta
+            Inverse                   ; |delta|
+            cmp    #$100
+            bcc    :cbvAOk
+            lda    #$FF
+:cbvAOk     sep    #$30
+            pha
+            ldx    _sebEDepth
+            ldy    EBulRecip,x
+            pla
+            jsr    MULTI
+            mx     %00
+            lsr
+            lsr
+            lsr
+            lsr
+            lsr
+            lsr
+            lsr
+            lsr
+            ; Ensure minimum velocity of 1 if there's a delta
+            cmp    #0
+            bne    :cbvGotMag
+            ldx    _cbvSign
+            beq    :cbvGotMag        ; delta was 0, velocity 0 is correct
+            lda    #1
+:cbvGotMag  ; Apply sign: if spawnAlt > targetAlt, negate (descend)
+            ldx    _cbvSign
+            bmi    :cbvStore         ; delta negative = ascending, keep positive
+            beq    :cbvStore         ; delta zero
+            eor    #$FFFF
+            inc                       ; delta positive = descending, negate
+:cbvStore   ldy    _cbvIdx
+            sta    EBulletDAlt,y
+            rts
+
+_cbvSign    ds  2
+_cbvIdx     ds  2
+
+; Reciprocal table: EBulRecip[depth] = 256 / (depth * EBUL_TICK)
+; EBUL_TICK = 2, so totalFrames = depth*2
+EBulRecip   dfb    0                   ; depth 0: unused
+            dfb    128                 ; depth 1: 256/2
+            dfb    64                  ; depth 2: 256/4
+            dfb    43                  ; depth 3: 256/6
+            dfb    32                  ; depth 4: 256/8
+            dfb    26                  ; depth 5: 256/10
+            dfb    21                  ; depth 6: 256/12
+            dfb    18                  ; depth 7: 256/14
+            dfb    16                  ; depth 8: 256/16
+            dfb    14                  ; depth 9: 256/18
+
+; =====================================================================
+; TestEnemyBullet — DEBUG: spawn bullet from right, aimed at player
+; =====================================================================
+TEBUL_DEPTH equ  9               ; spawn depth (max for new layout)
+TEBUL_ALT   equ  $50             ; spawn altitude
+TEBUL_SCR_X equ  20              ; start 20 screen cols right of center
+TestEnemyBullet
+            rep    #$30
+            ldx    #EBULLET_START*OBJ_SIZE
+            lda    ObjArray+S_Profondeur,x
+            BPLL   :tebDone          ; still active
+
+            ; Save object slot index
+            stx    _ebSaveX
+
+            ; Screen-space spawn: offset +20, target = player screen X
+            lda    #TEBUL_SCR_X
+            sta    EBulletScrX       ; screen X offset from center
+
+            ; Target = player's screen offset from center
+            lda    HarrierCol
+            sec
+            sbc    #$40              ; signed offset from center
+            sta    _tebTarget
+
+            ; screenDX = (target - start) / totalFrames
+            ;          = (target - start) * EBulRecip[depth] / 256
+            lda    _tebTarget
+            sec
+            sbc    #TEBUL_SCR_X      ; delta = target - start (signed)
+            sta    _tebDelta
+            Inverse                   ; |delta|
+            cmp    #$100
+            bcc    :tebDClOk
+            lda    #$FF
+:tebDClOk   sep    #$30
+            pha
+            ldx    #TEBUL_DEPTH
+            ldy    EBulRecip,x       ; 256 / totalFrames
+            pla
+            jsr    MULTI
+            mx     %00
+            lsr
+            lsr
+            lsr
+            lsr
+            lsr
+            lsr
+            lsr
+            lsr                       ; >> 8
+            ; Apply sign from delta
+            ldx    _tebDelta
+            bpl    :tebDXPos
+            eor    #$FFFF
+            inc
+:tebDXPos   sta    EBulletScrDX
+
+            ; Convert initial screen X to world X for first frame
+            lda    #TEBUL_SCR_X
+            sep    #$30
+            pha
+            ldx    #TEBUL_DEPTH
+            ldy    EBInvDecal,x
+            pla
+            jsr    MULTI
+            mx     %00
+            lsr
+            lsr
+            lsr
+            lsr
+            lsr
+            lsr
+            lsr
+            lsr                       ; world delta = scrX * invDecal >> 8
+            ldx    _ebSaveX          ; restore object slot
+            clc
+            adc    Coordonnee_X
+            sta    ObjArray+S_Coor_Hori,x
+
+            lda    #TEBUL_DEPTH
+            sta    ObjArray+S_Profondeur,x
+            lda    #EBULLET_NATURE
+            sta    ObjArray+S_Nature,x
+            lda    #TEBUL_ALT
+            sta    ObjArray+S_Altitude,x
+
+            ; Timer + altitude velocity
+            lda    #EBUL_TICK-1
+            sta    EBulletTimer
+
+            ; Compute target altitude from player's screen position
+            ; targetAlt ≈ (Ligne_Damier + 56 - HarrierRow) / 2
+            lda    Ligne_Damier
+            clc
+            adc    #56
+            sec
+            sbc    HarrierRow
+            bpl    :tebAltPos
+            lda    #0               ; clamp: player below ground row
+:tebAltPos  lsr                      ; /2 approximation of *4/7
+            sta    _sebTargetAlt
+
+            lda    #TEBUL_ALT
+            sta    _sebEAlt
+            lda    #TEBUL_DEPTH
+            sta    _sebEDepth
+            ldy    #0
+            jsr    CalcBulletAltVel
+
+:tebDone    rts
+
+; =====================================================================
 ; Print_Shape — depth-sorted render (back to front: 15→0)
 ; Only draws trees (nature=0) for now.
 ; =====================================================================
@@ -1913,6 +2385,42 @@ Print_Shape
             and    #$00FF
             dec                     ; clamp to maxDepth-1
 :psDepthOk  sta    _siDepth
+
+            ; --- Enemy bullet? Custom animated lookup ---
+            lda    ObjArray+S_Nature,x
+            and    #$00FF
+            cmp    #EBULLET_NATURE
+            bne    :psNotEB
+            ; TirAnim layout: depth 0 → 6 rotation frames (0-5)
+            ;                 depth 1-9 → 1 frame each (6-14)
+            lda    _siDepth
+            bne    :psEBScale
+            ; depth 0: ping-pong rotation (0,1,2,3,4,5,4,3,2,1)
+            stx    _siTemp          ; save obj slot
+            lda    FrameTimer
+            and    #$00FF
+:psEBMod    cmp    #10
+            bcc    :psEBModOk
+            sec
+            sbc    #10
+            bra    :psEBMod
+:psEBModOk  tax
+            lda    EBPingPong,x
+            and    #$00FF
+            ldx    _siTemp          ; restore obj slot
+            clc
+            adc    _siBase
+            sta    _Nbr_Shape
+            brl    :psProject
+:psEBScale  ; depth 1-9: shape = base + 5 + depth
+            lda    _siDepth
+            clc
+            adc    #5
+            clc
+            adc    _siBase
+            sta    _Nbr_Shape
+            brl    :psProject
+:psNotEB
 
             ; Check animation: if numAnim > 0 AND depth == 0
             lda    _siMaxAnim
@@ -2004,11 +2512,13 @@ Print_Shape
             pha                    ; 8-bit altitude
             ldx    _Profondeur
             lda    Decalage_Y,x
-            ; Only apply altitude floor for flying enemies (nature >= SHIP_NATURE)
+            ; Only apply altitude floor for flying enemies (SHIP..TRIDENT)
             ldx    _Exploreur
             ldy    ObjArray+S_Nature,x
             cpy    #SHIP_NATURE
-            bcc    :altScaleOk      ; bullets/scenery: use natural perspective
+            bcc    :altScaleOk      ; below SHIP: use natural perspective
+            cpy    #EBULLET_NATURE
+            bcs    :altScaleOk      ; enemy bullets: no floor (must reach ground)
             cmp    #12
             bcs    :altScaleOk
             lda    #12              ; flying enemies: floor prevents horizon crush
@@ -2051,7 +2561,7 @@ Print_Shape
             BNEL   :noPlHit        ; already dead
             lda    _Profondeur
             cmp    #2
-            bcs    :noPlHit        ; only check depth 0-1
+            BCSL   :noPlHit        ; only check depth 0-1
             ldx    _Exploreur
             lda    ObjArray+S_Nature,x
             and    #$00FF
@@ -2064,6 +2574,8 @@ Print_Shape
             beq    :plhChk
             cmp    #TRIDENT_NATURE
             beq    :plhChk
+            cmp    #EBULLET_NATURE
+            beq    :plhEBul
             bra    :noPlHit
 :plhTree    ; Trees: only at depth 0 (very close) and on ground
             lda    _Profondeur
@@ -2071,6 +2583,8 @@ Print_Shape
             lda    HarrierRow
             cmp    #120             ; only if harrier is low (on ground)
             bcc    :noPlHit
+            bra    :plhChk
+:plhEBul    ; Enemy bullet: deactivate on hit
             bra    :plhChk
 :plhRock    ; Rocks: check depth 0-1, altitude overlap with harrier
             bra    :plhChk
@@ -2093,14 +2607,25 @@ Print_Shape
             inc
 :plvAbs     cmp    #40             ; within 40 rows (sprite height)
             bcs    :noPlHit
-            ; HIT! Player is dead
+            ; HIT! Check invincibility first
+            lda    Invincible
+            bne    :noPlHit          ; invincible → skip death
+            ; Player is dead
             lda    #1
             sta    PlayerDead
             lda    #48
             sta    DeathTimer
             lda    #13
             sta    Shape_Man
-            ; Object stays — only Harrier dies
+            ; Deactivate enemy bullets on hit (they disappear)
+            ldx    _Exploreur
+            lda    ObjArray+S_Nature,x
+            and    #$00FF
+            cmp    #EBULLET_NATURE
+            bne    :plhKeep
+            lda    #$FFFF
+            sta    ObjArray+S_Profondeur,x
+:plhKeep
 :noPlHit
             ldx    _screenRow      ; restore screen row into X
             lda    _Nbr_Shape      ; A = shape number
@@ -2608,6 +3133,19 @@ CompileSprites
             sta    _FrmCnt
             jsr    CompileOneType
 
+            lda    #Tbl_TirAnim
+            sta    _FrmTblPtr
+            lda    #TirAnim_Shape
+            sta    _ShpBase
+            sep    #$20
+            lda    #^TirAnim_Shape
+            sta    _ShpBase+2
+            stz    _ShpBase+3
+            rep    #$20
+            lda    #Nb_TirAnim
+            sta    _FrmCnt
+            jsr    CompileOneType
+
             ; --- ROUT2 group: Trident + Robot (own bank) ---
             stz    $00
             sep    #$20
@@ -3095,6 +3633,23 @@ Tbl_Robot
             da     $1D76,$06,$04    ; depth 13: 8x6
             da     $1D8E,$05,$04    ; depth 14: 8x5
 
+Tbl_TirAnim
+            da     0,14,15        ; frame 0: 0° (30x14 px)
+            da     214,22,14      ; frame 1: 30° (28x22 px)
+            da     526,28,11      ; frame 2: 60° (22x28 px)
+            da     838,30,7       ; frame 3: 90° (14x30 px)
+            da     1052,28,11     ; frame 4: 120° mirror of 2
+            da     1364,22,14     ; frame 5: 150° mirror of 1
+            da     1676,20,8      ; frame 6: depth 1 (16x20 px)
+            da     1840,12,8      ; frame 7: depth 2 (16x12 px)
+            da     1940,8,6       ; frame 8: depth 3 (12x8 px)
+            da     1992,6,5       ; frame 9: depth 4 (10x6 px)
+            da     2026,6,5       ; frame 10: depth 5 (10x6 px)
+            da     2060,4,4       ; frame 11: depth 6 (8x4 px)
+            da     2080,4,4       ; frame 12: depth 7 (8x4 px)
+            da     2100,4,3       ; frame 13: depth 8 (6x4 px)
+            da     2116,4,3       ; frame 14: depth 9 (6x4 px)
+
 ; =====================================================================
 ; ShapeInfo — data-driven shape lookup table
 ; 6 bytes per entry: baseShape (word), maxDepth|numAnim (word), animSpeed (word)
@@ -3102,7 +3657,7 @@ Tbl_Robot
 ;   maxDepth:  number of depth entries (low byte)
 ;   numAnim:   number of animation frames at depth 0 (high byte)
 ;   animSpeed: FrameTimer right-shift count (1=every 2, 2=every 4, 3=every 8)
-; Index: 0=tree, 1=rock, 2=bush, 3=bullet, 4=explo, 5=ship, 6=robot, 7=trident
+; Index: 0=tree, 1=rock, 2=bush, 3=bullet, 4=explo, 5=ship, 6=robot, 7=trident, 8=ebullet
 ; =====================================================================
 ShapeInfo
 ;          baseShape, numAnim*256+maxDepth, animSpeed
@@ -3112,13 +3667,17 @@ ShapeInfo
             da     51,0*256+11,0      ; bullet:  base 51, 11 depths, 0 anim
             da     40,0*256+11,0      ; explo:   base 40, 11 depths, 0 anim
             da     92,0*256+15,0      ; ship:    base 92, 15 depths, 0 anim
-            da     116,0*256+15,0     ; robot:   base 116, 15 depths, 0 anim
-            da     107,4*256+5,2      ; trident: base 107, 5 depths, 4 anim, speed 2
+            da     131,0*256+15,0     ; robot:   base 131, 15 depths, 0 anim
+            da     122,4*256+5,2      ; trident: base 122, 5 depths, 4 anim, speed 2
+            da     107,6*256+15,0     ; ebullet: base 107, 15 shapes, 6 rot anim (custom)
 
 ; Ping-pong animation table: 0,1,2,3 with delay at peak before reversing
 ; Sequence: 0,1,2,3,3,3,2,1  (hold frame 3 for 3 ticks, then reverse)
 PINGPONG_LEN equ 8
 PingPongTbl dfb    0,1,2,3,3,3,2,1
+
+; Enemy bullet rotation ping-pong: 0,1,2,3,4,5,4,3,2,1 (period 10)
+EBPingPong  dfb    0,1,2,3,4,5,4,3,2,1
 
 ; =====================================================================
 ; Asset table
@@ -3162,6 +3721,8 @@ AssetTbl
             adrl   _pBACK
             adrl   $42C000         ; PIC/ROBOT.SHP
             adrl   _pROBOT
+            adrl   $42E000         ; PIC/TIRANIM.SHP
+            adrl   _pTIRANIM
             adrl   $430000         ; SIDEBAR
             adrl   _pSIDEBAR
             adrl   0               ; sentinel
@@ -3208,6 +3769,8 @@ _pBACK      da    15
             asc   'DRAGON/BACK.SHP'
 _pROBOT     da    13
             asc   'PIC/ROBOT.SHP'
+_pTIRANIM   da    15
+            asc   'PIC/TIRANIM.SHP'
 _pSIDEBAR   da    7
             asc   'SIDEBAR'
 
@@ -3425,7 +3988,7 @@ Table_Ciel
 ; =====================================================================
 ObjArray    ds     MAX_OBJECTS*OBJ_SIZE
 
-WaveTimer   da     0                ; 0 = spawn wave immediately on first frame
+WaveTimer   da     30000            ; DEBUG: disabled waves for test bullet
 WaveType    da     0                ; 0=ships, 1=robot, 2=tridents
 ShipMoveCount da   0                ; (unused, kept for alignment)
 
@@ -3438,6 +4001,32 @@ NUM_ENEMY_SLOTS equ 4
 PathPtr     ds     NUM_ENEMY_SLOTS*2   ; path table address (0=legacy mode)
 PathFrame   ds     NUM_ENEMY_SLOTS*2   ; current frame within path
 LingerTimer ds     NUM_ENEMY_SLOTS*2   ; frames remaining at depth 0 (0=not lingering)
+
+; Enemy bullet velocity arrays (4 slots, word each)
+NUM_EBULLET_SLOTS equ 4
+EBulletDAlt  ds     NUM_EBULLET_SLOTS*2  ; altitude velocity (signed, per frame)
+EBulletTimer ds     NUM_EBULLET_SLOTS*2  ; frames until next depth decrement
+EBulletScrX  ds     NUM_EBULLET_SLOTS*2  ; screen-space X offset (signed, from center)
+EBulletScrDX ds     NUM_EBULLET_SLOTS*2  ; screen-space X velocity (signed, per frame)
+_ebSign      ds     2
+_ebAbs       ds     2
+_ebSaveX     ds     2
+_ebSaveY     ds     2
+_tebTarget   ds     2
+_tebDelta    ds     2
+
+; Reciprocal table: EBInvDecal[d] = 4096 / Decalage_Y[d], clamped to 255
+; Used to convert screen-space offset to world-space: worldDX = scrDX * EBInvDecal / 256
+EBInvDecal   dfb    73               ; depth 0: 4096/56
+             dfb    93               ; depth 1: 4096/44
+             dfb    120              ; depth 2: 4096/34
+             dfb    146              ; depth 3: 4096/28
+             dfb    186              ; depth 4: 4096/22
+             dfb    228              ; depth 5: 4096/18
+             dfb    255              ; depth 6: 4096/15 (clamped)
+             dfb    255              ; depth 7: 4096/12 (clamped)
+             dfb    255              ; depth 8: 4096/10 (clamped)
+             dfb    255              ; depth 9: 4096/8  (clamped)
 
 ; Ship altitude curve indexed by depth (0=close, 14=far)
 ; Low at horizon, rises to peak mid-flight, descends as it passes player
@@ -3562,6 +4151,29 @@ Path_ArcadeShips
             dfb    $F8,$FF,$16      ; frame 36: dHori=-8
             dfb    $F8,$FF,$10      ; frame 37: dHori=-8
 
+; Fire frame tables — which path frames trigger enemy bullet spawn
+; Terminated by $FF
+ShipFireFrames  dfb  18,$FF            ; ships fire at frame 18 (mid-cruise)
+
+; Reciprocal table: 256/depth for depths 0-15 (used for integer division)
+; RecipTable[d] = round(256/d), RecipTable[0] = 0 (unused)
+RecipTable  dfb    0                ; depth 0: unused
+            dfb    255              ; depth 1: 256/1 (clamped to 255)
+            dfb    128              ; depth 2: 256/2
+            dfb    85               ; depth 3: 256/3
+            dfb    64               ; depth 4: 256/4
+            dfb    51               ; depth 5: 256/5
+            dfb    43               ; depth 6: 256/6
+            dfb    37               ; depth 7: 256/7
+            dfb    32               ; depth 8: 256/8
+            dfb    28               ; depth 9: 256/9
+            dfb    26               ; depth 10: 256/10
+            dfb    23               ; depth 11: 256/11
+            dfb    21               ; depth 12: 256/12
+            dfb    20               ; depth 13: 256/13
+            dfb    18               ; depth 14: 256/14
+            dfb    17               ; depth 15: 256/15
+
 ; =====================================================================
 ; Decalage_Y — perspective scaling per depth level (FTA's SPACE.S)
 ; Index by depth (0=near, 15=far). Value = rows below horizon.
@@ -3597,10 +4209,15 @@ Shape_Hauteur
             ; Ship (entries 92-106)
             dfb    35,22,16,13,10,9,7,6,6,5,4,4,4,3,3
 
-            ; Trident (entries 107-115)
+            ; TirAnim (entries 107-121)
+            ; 0-5: 6 rotation frames at max size, 6-14: 9 scaling depths
+            dfb    14,22,28,30,28,22
+            dfb    20,12,8,6,6,4,4,4,4
+
+            ; Trident (entries 122-130)
             dfb    48,42,34,23,18,15,12,11,7
 
-            ; Robot (entries 116-130)
+            ; Robot (entries 131-145)
             dfb    96,72,56,42,34,28,23,19,16,14,11,9,8,6,5
 
 ; =====================================================================

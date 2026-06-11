@@ -92,6 +92,12 @@ SPRITE_TABLES = {
         (3912, 18, 14), (4168, 15, 12), (4352, 12, 10), (4476, 11, 8),
         (4568, 7, 4),
     ],
+    'tiranim': [
+        (0, 14, 15), (214, 22, 14), (526, 28, 11), (838, 30, 7),
+        (1052, 28, 11), (1364, 22, 14), (1676, 20, 8), (1840, 12, 8),
+        (1940, 8, 6), (1992, 6, 5), (2026, 6, 5), (2060, 4, 4),
+        (2080, 4, 4), (2100, 4, 3), (2116, 4, 3),
+    ],
 }
 
 HEADER_SIZE = 4
@@ -106,11 +112,11 @@ def rgb_to_index(rgb):
     """Map an RGB pixel to the nearest palette index."""
     r, g, b = rgb[:3]  # handle RGBA
 
-    # Magenta = transparent
+    # Magenta = transparent (FTA uses palette $E for sprite transparency)
     if (r, g, b) == TRANSPARENT or (r > 200 and g < 50 and b > 200):
-        return 0
+        return 0xE
 
-    # Black = 0 (transparent)
+    # Black = palette $0
     if r < 10 and g < 10 and b < 10:
         return 0
 
