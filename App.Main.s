@@ -2219,44 +2219,68 @@ EBulRecip   dfb    0                   ; depth 0: unused
             dfb    14                  ; depth 9: 256/18
 
 ; =====================================================================
-; TestEnemyBullet — DEBUG: spawn bullet from right, aimed at player
+; TestEnemyBullet — DEBUG: boss-style burst fire aimed at player
+; Fires TEBUL_BURST bullets spaced TEBUL_INTERVAL frames apart,
+; then pauses TEBUL_COOLDOWN frames before next burst.
 ; =====================================================================
-TEBUL_DEPTH equ  9               ; spawn depth (max for new layout)
-TEBUL_ALT   equ  $50             ; spawn altitude
-TEBUL_SCR_X equ  20              ; start 20 screen cols right of center
+TEBUL_DEPTH    equ  9            ; spawn depth
+TEBUL_ALT      equ  $50          ; spawn altitude
+TEBUL_SCR_X    equ  20           ; start screen offset from center
+TEBUL_BURST    equ  4            ; bullets per burst
+TEBUL_INTERVAL equ  2            ; frames between bullets in burst
+TEBUL_COOLDOWN equ  60           ; frames between bursts
+
 TestEnemyBullet
             rep    #$30
+
+            ; Burst timer: count down each frame
+            lda    _tebTimer
+            beq    :tebReady
+            dec
+            sta    _tebTimer
+            rts
+
+:tebReady   ; Time to fire — find a free slot
             ldx    #EBULLET_START*OBJ_SIZE
-            lda    ObjArray+S_Profondeur,x
-            BPLL   :tebDone          ; still active
+            ldy    #0
+:tebFind    lda    ObjArray+S_Profondeur,x
+            bmi    :tebGotSlot
+            txa
+            clc
+            adc    #OBJ_SIZE
+            tax
+            iny
+            iny
+            cpx    #MAX_OBJECTS*OBJ_SIZE
+            bcc    :tebFind
+            rts                       ; all slots full, try next frame
 
-            ; Save object slot index
-            stx    _ebSaveX
+:tebGotSlot stx    _ebSaveX
+            sty    _ebSaveY
 
-            ; Screen-space spawn: offset +20, target = player screen X
+            ; --- Compute screen-space trajectory ---
             lda    #TEBUL_SCR_X
-            sta    EBulletScrX       ; screen X offset from center
+            sta    EBulletScrX,y      ; screen X offset
 
-            ; Target = player's screen offset from center
+            ; Target = player screen X
             lda    HarrierCol
             sec
-            sbc    #$40              ; signed offset from center
+            sbc    #$40
             sta    _tebTarget
 
             ; screenDX = (target - start) / totalFrames
-            ;          = (target - start) * EBulRecip[depth] / 256
             lda    _tebTarget
             sec
-            sbc    #TEBUL_SCR_X      ; delta = target - start (signed)
+            sbc    #TEBUL_SCR_X
             sta    _tebDelta
-            Inverse                   ; |delta|
+            Inverse
             cmp    #$100
             bcc    :tebDClOk
             lda    #$FF
 :tebDClOk   sep    #$30
             pha
             ldx    #TEBUL_DEPTH
-            ldy    EBulRecip,x       ; 256 / totalFrames
+            ldy    EBulRecip,x
             pla
             jsr    MULTI
             mx     %00
@@ -2267,15 +2291,15 @@ TestEnemyBullet
             lsr
             lsr
             lsr
-            lsr                       ; >> 8
-            ; Apply sign from delta
+            lsr
             ldx    _tebDelta
             bpl    :tebDXPos
             eor    #$FFFF
             inc
-:tebDXPos   sta    EBulletScrDX
+:tebDXPos   ldy    _ebSaveY
+            sta    EBulletScrDX,y
 
-            ; Convert initial screen X to world X for first frame
+            ; Convert initial screen X to world X
             lda    #TEBUL_SCR_X
             sep    #$30
             pha
@@ -2291,8 +2315,8 @@ TestEnemyBullet
             lsr
             lsr
             lsr
-            lsr                       ; world delta = scrX * invDecal >> 8
-            ldx    _ebSaveX          ; restore object slot
+            lsr
+            ldx    _ebSaveX
             clc
             adc    Coordonnee_X
             sta    ObjArray+S_Coor_Hori,x
@@ -2304,30 +2328,46 @@ TestEnemyBullet
             lda    #TEBUL_ALT
             sta    ObjArray+S_Altitude,x
 
-            ; Timer + altitude velocity
+            ; Timer
+            ldy    _ebSaveY
             lda    #EBUL_TICK-1
-            sta    EBulletTimer
+            sta    EBulletTimer,y
 
-            ; Compute target altitude from player's screen position
-            ; targetAlt ≈ (Ligne_Damier + 56 - HarrierRow) / 2
+            ; Target altitude from player position
             lda    Ligne_Damier
             clc
             adc    #56
             sec
             sbc    HarrierRow
             bpl    :tebAltPos
-            lda    #0               ; clamp: player below ground row
-:tebAltPos  lsr                      ; /2 approximation of *4/7
+            lda    #0
+:tebAltPos  lsr
             sta    _sebTargetAlt
 
             lda    #TEBUL_ALT
             sta    _sebEAlt
             lda    #TEBUL_DEPTH
             sta    _sebEDepth
-            ldy    #0
+            ldy    _ebSaveY
             jsr    CalcBulletAltVel
 
-:tebDone    rts
+            ; Advance burst counter
+            inc    _tebBurstCnt
+            lda    _tebBurstCnt
+            cmp    #TEBUL_BURST
+            bcc    :tebMore
+            ; Burst complete — cooldown
+            stz    _tebBurstCnt
+            lda    #TEBUL_COOLDOWN
+            sta    _tebTimer
+            rts
+:tebMore    ; More bullets in burst — short delay
+            lda    #TEBUL_INTERVAL
+            sta    _tebTimer
+            rts
+
+_tebTimer    ds  2
+_tebBurstCnt ds  2
 
 ; =====================================================================
 ; Print_Shape — depth-sorted render (back to front: 15→0)
