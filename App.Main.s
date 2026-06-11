@@ -1105,7 +1105,7 @@ Invincible  da    0                  ; 1 = invincible (toggle with 'I')
 ; Object System Constants
 ; =====================================================================
 OBJ_SIZE     equ  8          ; bytes per object slot
-MAX_OBJECTS  equ  20         ; max simultaneous objects (16 orig + 4 enemy bullets)
+MAX_OBJECTS  equ  24         ; 8 scenery + 8 enemy + 4 player bullet + 4 enemy bullet
 ; Object field offsets within each slot
 S_Coor_Hori  equ  0          ; horizontal world coordinate (16-bit)
 S_Profondeur equ  2          ; depth 0-15, $FFFF=inactive
@@ -1113,15 +1113,17 @@ S_Nature     equ  4          ; 0=tree, 1=pierre, 2=buisson, $83=ship
 S_Altitude   equ  6          ; vertical altitude (0=ground)
 
 SCENERY_END   equ  8          ; slots 0-7: scenery (tree/rock/bush)
-ENEMY_START   equ  8          ; slots 8-11: enemies (ship/trident)
-BULLET_START  equ  12         ; slots 12-15: player bullets
-EBULLET_START equ  16         ; slots 16-19: enemy bullets
+ENEMY_START   equ  8          ; slots 8-15: enemies (ship/trident/boss segments)
+BULLET_START  equ  16         ; slots 16-19: player bullets
+EBULLET_START equ  20         ; slots 20-23: enemy bullets
 BULLET_NATURE equ  $81        ; FTA's bullet nature code
 EXPLO_NATURE  equ  $82        ; explosion (dying enemy)
 SHIP_NATURE   equ  $83        ; FTA's ship nature code
 ROBOT_NATURE  equ  $84        ; walking robot enemy
 TRIDENT_NATURE equ  $85       ; spinning trident enemy
 EBULLET_NATURE equ  $86       ; enemy bullet (animated TirAnim)
+DRAGON_HEAD   equ  $87        ; dragon head (hittable boss segment)
+DRAGON_BODY   equ  $88        ; dragon body segment (indestructible, trails head)
 
 ; =====================================================================
 ; InitObjects — mark all object slots inactive
@@ -1156,6 +1158,7 @@ InitObjects
             inx
             cpx    #NUM_EBULLET_SLOTS*2
             bcc    :clrEB
+            stz    BossActive
             ; Pre-seed scenery at staggered depths so they don't all
             ; pop in at once on frame 1
             ldx    #0
@@ -1454,13 +1457,14 @@ Shape_Action
             lda    PathFrame,y
             sta    _pathFrame       ; current frame
 
-            ; Compute data offset: pathBase + 1 + frame*3
-            ; (byte 0 of path = numFrames, data starts at byte 1)
+            ; Compute data offset: pathBase + 2 + frame*3
+            ; (byte 0 = numFrames, byte 1 = loopFrame, data starts at byte 2)
             lda    _pathFrame
             asl                     ; *2
             clc
             adc    _pathFrame       ; *3
-            inc                     ; +1 (skip numFrames byte)
+            clc
+            adc    #2               ; +2 (skip header)
             clc
             adc    _pathPtr         ; + path base address
             sta    _pathDataOfs     ; Y-index for absolute,Y reads
@@ -1523,11 +1527,22 @@ Shape_Action
 
             ; Compare against numFrames (byte 0 of path)
             ldy    _pathPtr
-            lda    |0,y             ; read numFrames
-            and    #$00FF
+            lda    |0,y             ; read [loopFrame:numFrames]
+            and    #$00FF           ; isolate numFrames
             cmp    _pathFrame
             BNEL   :enNext          ; path still running
-            ; Path complete → deactivate enemy
+            ; Path complete — check for loop
+            ldy    _pathPtr
+            lda    |0,y             ; re-read [loopFrame:numFrames]
+            xba                      ; loopFrame → low byte
+            and    #$00FF
+            cmp    #$FF
+            beq    :enPathEnd       ; $FF = no loop → deactivate
+            ; Loop: reset PathFrame to loopFrame
+            ldy    _pathSlot
+            sta    PathFrame,y
+            brl    :enNext
+:enPathEnd  ; Path complete, no loop → deactivate enemy
             ldx    _Exploreur
             lda    #$FFFF
             sta    ObjArray+S_Profondeur,x
@@ -1553,6 +1568,9 @@ Shape_Action
             cpx    #BULLET_START*OBJ_SIZE
             BCCL   :enLoop
 
+            ; --- Boss segment update (ring buffer follow) ---
+            jsr    UpdateBoss
+
             ; --- Wave spawn: periodically spawn a formation of 4 ships ---
             lda    PlayerDead
             BNEL   :wvDone            ; no new waves during death
@@ -1564,18 +1582,14 @@ Shape_Action
             sta    WaveTimer
             ; Clear path state for all enemy slots
             lda    #0
-            sta    PathPtr+0
-            sta    PathPtr+2
-            sta    PathPtr+4
-            sta    PathPtr+6
-            sta    PathFrame+0
-            sta    PathFrame+2
-            sta    PathFrame+4
-            sta    PathFrame+6
-            sta    LingerTimer+0
-            sta    LingerTimer+2
-            sta    LingerTimer+4
-            sta    LingerTimer+6
+            ldx    #0
+:wvClrPath  sta    PathPtr,x
+            sta    PathFrame,x
+            sta    LingerTimer,x
+            inx
+            inx
+            cpx    #NUM_ENEMY_SLOTS*2
+            bcc    :wvClrPath
             ; Cycle wave type: 0=ships, 1=robot, 2=tridents
             lda    WaveType
             inc
@@ -1809,14 +1823,16 @@ CheckCollisions
 :colTarget  cpy    #BULLET_START*OBJ_SIZE
             BCSL   :colNextB       ; past last target slot
             lda    ObjArray+S_Profondeur,y
-            bmi    :colNextT       ; inactive
-            ; Skip bullets and explosions
+            BMIL   :colNextT       ; inactive
+            ; Skip non-hittable objects
             lda    ObjArray+S_Nature,y
             and    #$00FF
             cmp    #BULLET_NATURE
-            beq    :colNextT
+            BEQL   :colNextT
             cmp    #EXPLO_NATURE
-            beq    :colNextT
+            BEQL   :colNextT
+            cmp    #DRAGON_BODY
+            BEQL   :colNextT
             sta    _colNature      ; save nature for altitude check
 
             ; Check depth match (within ±1)
@@ -1853,11 +1869,26 @@ CheckCollisions
 :colAAbs    cmp    #$18            ; within 24 altitude units?
             bcs    :colNextT
 
-:colHit     ; HIT! Kill bullet, convert target to explosion
+:colHit     ; HIT! Kill bullet
             lda    #$FFFF
             sta    ObjArray+S_Profondeur,x   ; kill bullet
 
-            ; Convert target to explosion
+            ; Check if boss head — decrement health instead of destroying
+            lda    _colNature
+            cmp    #DRAGON_HEAD
+            bne    :colNormal
+            ; Boss hit — flash but don't destroy
+            lda    BossHealth
+            dec
+            sta    BossHealth
+            bne    :colBossFlash
+            ; Boss dead — kill all segments
+            jsr    KillBoss
+:colBossFlash lda  #8
+            sta    HitFlashTimer
+            bra    :colNextB
+
+:colNormal  ; Convert target to explosion
             lda    #EXPLO_NATURE
             sta    ObjArray+S_Nature,y
             lda    #10
@@ -2004,6 +2035,263 @@ CheckFireFrame
             bra    :cffScan
 :cffFire    jsr    SpawnEnemyBullet
 :cffDone    rts
+
+; =====================================================================
+; UpdateBoss — write head position to ring buffer, update body segments
+; Called once per frame after enemy movement loop.
+; =====================================================================
+UpdateBoss
+            rep    #$30
+            lda    BossActive
+            BEQL   :ubDone
+
+            ; Write head position to ring buffer
+            ldx    BossHeadSlot
+            lda    BossHistIdx
+            and    #BOSS_HIST_MASK
+            asl                      ; ×2 for word index
+            tay
+            lda    ObjArray+S_Coor_Hori,x
+            sta    BossHistX,y
+            lda    ObjArray+S_Profondeur,x
+            sta    BossHistD,y
+            lda    ObjArray+S_Altitude,x
+            sta    BossHistA,y
+
+            ; Advance ring buffer index
+            lda    BossHistIdx
+            inc
+            sta    BossHistIdx
+
+            ; Update body segments — slot after head through last active
+            ; Each segment reads from (histIdx - (seg+1)*lag) & mask
+            lda    BossHeadSlot
+            clc
+            adc    #OBJ_SIZE        ; first body segment
+            tax
+            lda    #1
+            sta    _ubSeg           ; segment counter (1-based)
+
+:ubSegLoop  lda    ObjArray+S_Profondeur,x
+            bmi    :ubDone          ; inactive = end of segments
+            lda    ObjArray+S_Nature,x
+            and    #$00FF
+            cmp    #DRAGON_BODY
+            bne    :ubDone          ; not a body segment = end
+
+            ; histOffset = histIdx - seg * lag
+            lda    _ubSeg
+            sta    _ubTemp
+            ; Multiply seg × lag (small numbers, just repeated add)
+            lda    #0
+            ldy    _ubSeg
+:ubMulLag   clc
+            adc    BossSegLag
+            dey
+            bne    :ubMulLag
+            ; histRead = (histIdx - offset) & mask
+            sta    _ubTemp
+            lda    BossHistIdx
+            sec
+            sbc    _ubTemp
+            and    #BOSS_HIST_MASK
+            asl                      ; ×2 for word index
+            tay
+            ; Copy position from history
+            lda    BossHistX,y
+            sta    ObjArray+S_Coor_Hori,x
+            lda    BossHistD,y
+            sta    ObjArray+S_Profondeur,x
+            lda    BossHistA,y
+            sta    ObjArray+S_Altitude,x
+
+            ; Next segment
+            inc    _ubSeg
+            txa
+            clc
+            adc    #OBJ_SIZE
+            tax
+            bra    :ubSegLoop
+
+:ubDone     rts
+
+_ubSeg      ds  2
+_ubTemp     ds  2
+
+; =====================================================================
+; KillBoss — convert all boss segments to explosions
+; =====================================================================
+KillBoss
+            rep    #$30
+            stz    BossActive
+            ldx    #ENEMY_START*OBJ_SIZE
+:kbLoop     lda    ObjArray+S_Profondeur,x
+            bmi    :kbNext
+            lda    ObjArray+S_Nature,x
+            and    #$00FF
+            cmp    #DRAGON_HEAD
+            beq    :kbKill
+            cmp    #DRAGON_BODY
+            bne    :kbNext
+:kbKill     lda    #EXPLO_NATURE
+            sta    ObjArray+S_Nature,x
+            lda    #10
+            sta    ObjArray+S_Altitude,x
+            ; Clear path
+            stx    _ubTemp
+            txa
+            sec
+            sbc    #ENEMY_START*OBJ_SIZE
+            lsr
+            lsr
+            tay
+            lda    #0
+            sta    PathPtr,y
+            sta    PathFrame,y
+            ldx    _ubTemp
+:kbNext     txa
+            clc
+            adc    #OBJ_SIZE
+            tax
+            cpx    #BULLET_START*OBJ_SIZE
+            bcc    :kbLoop
+            rts
+
+; =====================================================================
+; SpawnBoss — set up a multi-segment boss fight
+; Input: A = ptr to BossDef table
+; BossDef format:
+;   byte: numSegments (including head)
+;   byte: headNature
+;   byte: bodyNature
+;   byte: health (hits to kill)
+;   byte: segLag (frames between segments in ring buffer)
+;   byte: startDepth
+;   word: pathPtr (looping path for head)
+;   word: startX offset from Coordonnee_X
+;   byte: startAlt
+;   byte: pad
+; =====================================================================
+SpawnBoss
+            rep    #$30
+            sta    _spbDefPtr
+
+            ; Clear all enemy slots first
+            ldx    #ENEMY_START*OBJ_SIZE
+            lda    #$FFFF
+:sbClear    sta    ObjArray+S_Profondeur,x
+            txa
+            clc
+            adc    #OBJ_SIZE
+            tax
+            cpx    #BULLET_START*OBJ_SIZE
+            bcc    :sbClear
+
+            ; Clear ring buffer
+            lda    #0
+            sta    BossHistIdx
+            ldx    #0
+:sbClrHist  sta    BossHistX,x
+            sta    BossHistD,x
+            sta    BossHistA,x
+            inx
+            inx
+            cpx    #BOSS_HIST_SIZE*2
+            bcc    :sbClrHist
+
+            ; Read BossDef
+            ldy    _spbDefPtr
+            lda    |0,y             ; [headNature:numSegments]
+            and    #$00FF
+            sta    _spbCount        ; numSegments
+            lda    |0,y
+            xba
+            and    #$00FF
+            sta    _spbHeadNat      ; headNature
+
+            lda    |2,y             ; [health:bodyNature]
+            and    #$00FF
+            sta    _spbBodyNat      ; bodyNature
+            lda    |2,y
+            xba
+            and    #$00FF
+            sta    BossHealth
+
+            lda    |4,y             ; [startDepth:segLag]
+            and    #$00FF
+            sta    BossSegLag
+            lda    |4,y
+            xba
+            and    #$00FF
+            sta    _spbDepth
+
+            lda    |6,y             ; pathPtr
+            sta    _spbPath
+            lda    |8,y             ; startX offset
+            sta    _spbXOfs
+            lda    |10,y            ; [pad:startAlt]
+            and    #$00FF
+            sta    _spbAlt
+
+            ; Spawn head in first enemy slot
+            ldx    #ENEMY_START*OBJ_SIZE
+            stx    BossHeadSlot
+            lda    _spbHeadNat
+            sta    ObjArray+S_Nature,x
+            lda    _spbDepth
+            sta    ObjArray+S_Profondeur,x
+            lda    _spbXOfs
+            clc
+            adc    Coordonnee_X
+            sta    ObjArray+S_Coor_Hori,x
+            lda    _spbAlt
+            sta    ObjArray+S_Altitude,x
+
+            ; Set head path
+            lda    _spbPath
+            sta    PathPtr
+            lda    #0
+            sta    PathFrame
+
+            ; Spawn body segments (same initial position)
+            lda    _spbCount
+            dec                      ; subtract head
+            beq    :sbNoBody
+            sta    _spbRemain
+            txa
+            clc
+            adc    #OBJ_SIZE
+            tax
+:sbBodyLoop lda    _spbBodyNat
+            sta    ObjArray+S_Nature,x
+            lda    _spbDepth
+            sta    ObjArray+S_Profondeur,x
+            lda    _spbXOfs
+            clc
+            adc    Coordonnee_X
+            sta    ObjArray+S_Coor_Hori,x
+            lda    _spbAlt
+            sta    ObjArray+S_Altitude,x
+            txa
+            clc
+            adc    #OBJ_SIZE
+            tax
+            dec    _spbRemain
+            bne    :sbBodyLoop
+
+:sbNoBody   lda    #1
+            sta    BossActive
+            rts
+
+_spbDefPtr  ds  2
+_spbCount   ds  2
+_spbHeadNat ds  2
+_spbBodyNat ds  2
+_spbDepth   ds  2
+_spbPath    ds  2
+_spbXOfs    ds  2
+_spbAlt     ds  2
+_spbRemain  ds  2
 
 ; =====================================================================
 ; SpawnEnemyBullet — spawn bullet at enemy's position heading to player
@@ -3697,7 +3985,7 @@ Tbl_TirAnim
 ;   maxDepth:  number of depth entries (low byte)
 ;   numAnim:   number of animation frames at depth 0 (high byte)
 ;   animSpeed: FrameTimer right-shift count (1=every 2, 2=every 4, 3=every 8)
-; Index: 0=tree, 1=rock, 2=bush, 3=bullet, 4=explo, 5=ship, 6=robot, 7=trident, 8=ebullet
+; Index: 0=tree,1=rock,2=bush,3=bullet,4=explo,5=ship,6=robot,7=trident,8=ebullet,9=drgnHead,10=drgnBody
 ; =====================================================================
 ShapeInfo
 ;          baseShape, numAnim*256+maxDepth, animSpeed
@@ -3710,6 +3998,8 @@ ShapeInfo
             da     131,0*256+15,0     ; robot:   base 131, 15 depths, 0 anim
             da     122,4*256+5,2      ; trident: base 122, 5 depths, 4 anim, speed 2
             da     107,6*256+15,0     ; ebullet: base 107, 15 shapes, 6 rot anim (custom)
+            da     92,0*256+15,0      ; drgnHead: placeholder (uses ship shapes)
+            da     92,0*256+15,0      ; drgnBody: placeholder (uses ship shapes)
 
 ; Ping-pong animation table: 0,1,2,3 with delay at peak before reversing
 ; Sequence: 0,1,2,3,3,3,2,1  (hold frame 3 for 3 ticks, then reverse)
@@ -4037,10 +4327,22 @@ ShipMoveCount da   0                ; (unused, kept for alignment)
 ; PathPtr=0 means use old depth-indexed curves.
 ; PathPtr!=0 points to a path table (relative to PathTable base).
 ; =====================================================================
-NUM_ENEMY_SLOTS equ 4
+NUM_ENEMY_SLOTS equ 8
 PathPtr     ds     NUM_ENEMY_SLOTS*2   ; path table address (0=legacy mode)
 PathFrame   ds     NUM_ENEMY_SLOTS*2   ; current frame within path
 LingerTimer ds     NUM_ENEMY_SLOTS*2   ; frames remaining at depth 0 (0=not lingering)
+
+; Boss position history ring buffer — segments trail the head
+BOSS_HIST_SIZE equ 64                   ; frames of history (must be power of 2)
+BOSS_HIST_MASK equ BOSS_HIST_SIZE-1     ; AND mask for wrapping
+BossHistX   ds     BOSS_HIST_SIZE*2     ; world X per frame
+BossHistD   ds     BOSS_HIST_SIZE*2     ; depth per frame
+BossHistA   ds     BOSS_HIST_SIZE*2     ; altitude per frame
+BossHistIdx ds     2                    ; current write index (0-63)
+BossActive  ds     2                    ; non-zero = boss fight in progress
+BossHealth  ds     2                    ; hits remaining
+BossHeadSlot ds    2                    ; enemy slot index of head (ObjArray offset)
+BossSegLag  ds     2                    ; frames of lag between segments
 
 ; Enemy bullet velocity arrays (4 slots, word each)
 NUM_EBULLET_SLOTS equ 4
@@ -4139,8 +4441,8 @@ ShipXCurve
 
 ; =====================================================================
 ; Path tables — time-indexed enemy movement
-; Format: byte 0 = numFrames, then 3 bytes per frame:
-;   dHori (signed byte), dDepth (signed byte), altitude (unsigned byte)
+; Format: byte 0 = numFrames, byte 1 = loopFrame ($FF=no loop)
+;   then 3 bytes per frame: dHori (signed), dDepth (signed), altitude (unsigned)
 ; =====================================================================
 
 ; Arcade Stage 1 ships: fly right across screen, then dive toward player
@@ -4149,6 +4451,7 @@ ShipXCurve
 ; Ships spawn staggered: PathFrame = 9/6/3/0 for following effect.
 Path_ArcadeShips
             dfb    38               ; numFrames
+            dfb    $FF              ; loopFrame ($FF = no loop)
             ; -- Padding: hold position (9 frames for stagger) --
             dfb    0,0,$C0          ; frame 0
             dfb    0,0,$C0          ; frame 1
