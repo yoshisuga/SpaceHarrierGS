@@ -36,6 +36,8 @@ ROUT0           equ  $490000
 ROUT1           equ  $4A0000
 ROUT2           equ  $4B0000
 Chiffre_Rout    equ  $4C0000
+ROUT3           equ  $4F0000     ; dragon Face + Der
+ROUT4           equ  $500000     ; dragon Mid + Back
 
 ; === FTA game constants ===
 Box_Lgn         equ  $1C
@@ -75,6 +77,10 @@ Nb_Ship         equ  15
 Nb_Trident      equ  9
 Nb_Robot        equ  15
 Nb_TirAnim      equ  15
+Nb_Face         equ  16
+Nb_Der          equ  16
+Nb_Mid          equ  15
+Nb_Back         equ  16
 Nb_Shape        equ  32
 Taille          equ  16
 
@@ -1123,7 +1129,8 @@ ROBOT_NATURE  equ  $84        ; walking robot enemy
 TRIDENT_NATURE equ  $85       ; spinning trident enemy
 EBULLET_NATURE equ  $86       ; enemy bullet (animated TirAnim)
 DRAGON_HEAD   equ  $87        ; dragon head (hittable boss segment)
-DRAGON_BODY   equ  $88        ; dragon body segment (indestructible, trails head)
+DRAGON_BODY   equ  $88        ; dragon body segment — Mid sprites (approaching)
+DRAGON_BODY_B equ  $89        ; dragon body segment — Back sprites (retreating)
 
 ; =====================================================================
 ; InitObjects — mark all object slots inactive
@@ -1590,10 +1597,22 @@ Shape_Action
             inx
             cpx    #NUM_ENEMY_SLOTS*2
             bcc    :wvClrPath
-            ; Cycle wave type: 0=ships, 1=robot, 2=tridents
+            ; Deactivate all enemy slots and reset boss state
+            ; so stale segments from previous waves don't linger
+            stz    BossActive
+            lda    #$FFFF
+            ldx    #ENEMY_START*OBJ_SIZE
+:wvClrSlot  sta    ObjArray+S_Profondeur,x
+            txa
+            clc
+            adc    #OBJ_SIZE
+            tax
+            cpx    #BULLET_START*OBJ_SIZE
+            bcc    :wvClrSlot
+            ; Cycle wave type: 0=ships, 1=robot, 2=tridents, 3=dragon
             lda    WaveType
             inc
-            cmp    #3
+            cmp    #4
             bcc    :wvOk
             lda    #0
 :wvOk       sta    WaveType
@@ -1603,8 +1622,14 @@ Shape_Action
             beq    :wvShips
             cmp    #1
             beq    :wvRobots
+            cmp    #3
+            beq    :wvDragon
             ; --- Trident wave: spawn 3 tridents ---
             brl    :wvTridents
+            ; --- Dragon boss ---
+:wvDragon   lda    #DragonBossDef
+            jsr    SpawnBoss
+            brl    :wvDone
             ; --- Robot wave: spawn 2 robots in slots 8-9 ---
 :wvRobots   lda    #$0100+ROBOT_NATURE
             sta    ObjArray+S_Nature,x
@@ -1833,6 +1858,8 @@ CheckCollisions
             BEQL   :colNextT
             cmp    #DRAGON_BODY
             BEQL   :colNextT
+            cmp    #DRAGON_BODY_B
+            BEQL   :colNextT
             sta    _colNature      ; save nature for altitude check
 
             ; Check depth match (within ±1)
@@ -2045,8 +2072,24 @@ UpdateBoss
             lda    BossActive
             BEQL   :ubDone
 
-            ; Write head position to ring buffer
+            ; Detect depth direction: compare head's current depth to previous
             ldx    BossHeadSlot
+            lda    BossHistIdx
+            dec
+            and    #BOSS_HIST_MASK
+            asl
+            tay
+            lda    ObjArray+S_Profondeur,x
+            cmp    BossHistD,y      ; current vs previous depth
+            beq    :ubDirKeep       ; same → keep previous direction
+            bcc    :ubApproach      ; current < previous → approaching
+            lda    #1               ; retreating → Back sprites
+            sta    BossDirection
+            bra    :ubDirKeep
+:ubApproach stz    BossDirection    ; approaching → Mid sprites
+:ubDirKeep
+
+            ; Write head position to ring buffer
             lda    BossHistIdx
             and    #BOSS_HIST_MASK
             asl                      ; ×2 for word index
@@ -2063,9 +2106,17 @@ UpdateBoss
             inc
             sta    BossHistIdx
 
+            ; Determine body nature from direction
+            lda    #DRAGON_BODY     ; Mid sprites (approaching)
+            ldx    BossDirection
+            beq    :ubNatOk
+            lda    #DRAGON_BODY_B   ; Back sprites (retreating)
+:ubNatOk    sta    _ubBodyNat
+
             ; Update body segments — slot after head through last active
             ; Each segment reads from (histIdx - (seg+1)*lag) & mask
-            lda    BossHeadSlot
+            ldx    BossHeadSlot
+            txa
             clc
             adc    #OBJ_SIZE        ; first body segment
             tax
@@ -2077,7 +2128,13 @@ UpdateBoss
             lda    ObjArray+S_Nature,x
             and    #$00FF
             cmp    #DRAGON_BODY
+            beq    :ubIsBody
+            cmp    #DRAGON_BODY_B
             bne    :ubDone          ; not a body segment = end
+:ubIsBody
+            ; Set body nature based on direction
+            lda    _ubBodyNat
+            sta    ObjArray+S_Nature,x
 
             ; histOffset = histIdx - seg * lag
             lda    _ubSeg
@@ -2089,8 +2146,10 @@ UpdateBoss
             adc    BossSegLag
             dey
             bne    :ubMulLag
-            ; histRead = (histIdx - offset) & mask
+            ; histRead = (histIdx - (offset+1)) & mask
+            ; +1 so body seg 1 trails the head by 1 full frame, not 0
             sta    _ubTemp
+            inc    _ubTemp
             lda    BossHistIdx
             sec
             sbc    _ubTemp
@@ -2117,6 +2176,7 @@ UpdateBoss
 
 _ubSeg      ds  2
 _ubTemp     ds  2
+_ubBodyNat  ds  2
 
 ; =====================================================================
 ; KillBoss — convert all boss segments to explosions
@@ -2132,6 +2192,8 @@ KillBoss
             cmp    #DRAGON_HEAD
             beq    :kbKill
             cmp    #DRAGON_BODY
+            beq    :kbKill
+            cmp    #DRAGON_BODY_B
             bne    :kbNext
 :kbKill     lda    #EXPLO_NATURE
             sta    ObjArray+S_Nature,x
@@ -2187,17 +2249,9 @@ SpawnBoss
             cpx    #BULLET_START*OBJ_SIZE
             bcc    :sbClear
 
-            ; Clear ring buffer
+            ; Reset ring buffer index (pre-filled with start pos after BossDef read)
             lda    #0
             sta    BossHistIdx
-            ldx    #0
-:sbClrHist  sta    BossHistX,x
-            sta    BossHistD,x
-            sta    BossHistA,x
-            inx
-            inx
-            cpx    #BOSS_HIST_SIZE*2
-            bcc    :sbClrHist
 
             ; Read BossDef
             ldy    _spbDefPtr
@@ -2253,6 +2307,29 @@ SpawnBoss
             lda    #0
             sta    PathFrame
 
+            ; Pre-fill ring buffer with starting position so body segments
+            ; don't appear at depth 0 while history is still empty
+            lda    _spbXOfs
+            clc
+            adc    Coordonnee_X
+            sta    _spbStartX
+            ldx    #0
+:sbFillHist lda    _spbStartX
+            sta    BossHistX,x
+            lda    _spbDepth
+            sta    BossHistD,x
+            lda    _spbAlt
+            sta    BossHistA,x
+            inx
+            inx
+            cpx    #BOSS_HIST_SIZE*2
+            bcc    :sbFillHist
+
+            stz    BossDirection    ; 0 = approaching (Mid sprites)
+
+            ; Restore X to head slot (clobbered by fill loop)
+            ldx    BossHeadSlot
+
             ; Spawn body segments (same initial position)
             lda    _spbCount
             dec                      ; subtract head
@@ -2292,6 +2369,7 @@ _spbPath    ds  2
 _spbXOfs    ds  2
 _spbAlt     ds  2
 _spbRemain  ds  2
+_spbStartX  ds  2
 
 ; =====================================================================
 ; SpawnEnemyBullet — spawn bullet at enemy's position heading to player
@@ -3508,6 +3586,74 @@ CompileSprites
             sta    _FrmCnt
             jsr    CompileOneType
 
+            ; --- ROUT3 group: dragon Face + Der ---
+            stz    $00
+            sep    #$20
+            lda    #^ROUT3
+            sta    $02
+            stz    $03
+            rep    #$20
+
+            lda    #Tbl_Face
+            sta    _FrmTblPtr
+            lda    #Face_Shape
+            sta    _ShpBase
+            sep    #$20
+            lda    #^Face_Shape
+            sta    _ShpBase+2
+            stz    _ShpBase+3
+            rep    #$20
+            lda    #Nb_Face
+            sta    _FrmCnt
+            jsr    CompileOneType
+
+            lda    #Tbl_Der
+            sta    _FrmTblPtr
+            lda    #Der_Shape
+            sta    _ShpBase
+            sep    #$20
+            lda    #^Der_Shape
+            sta    _ShpBase+2
+            stz    _ShpBase+3
+            rep    #$20
+            lda    #Nb_Der
+            sta    _FrmCnt
+            jsr    CompileOneType
+
+            ; --- ROUT4 group: dragon Mid + Back ---
+            stz    $00
+            sep    #$20
+            lda    #^ROUT4
+            sta    $02
+            stz    $03
+            rep    #$20
+
+            lda    #Tbl_Mid
+            sta    _FrmTblPtr
+            lda    #Mid_Shape
+            sta    _ShpBase
+            sep    #$20
+            lda    #^Mid_Shape
+            sta    _ShpBase+2
+            stz    _ShpBase+3
+            rep    #$20
+            lda    #Nb_Mid
+            sta    _FrmCnt
+            jsr    CompileOneType
+
+            lda    #Tbl_Back
+            sta    _FrmTblPtr
+            lda    #Back_Shape
+            sta    _ShpBase
+            sep    #$20
+            lda    #^Back_Shape
+            sta    _ShpBase+2
+            stz    _ShpBase+3
+            rep    #$20
+            lda    #Nb_Back
+            sta    _FrmCnt
+            jsr    CompileOneType
+
             ; Restore DP
             lda    #0
             tcd
@@ -3678,11 +3824,11 @@ DrawFileBlock
 ; address ranges before loading assets or compiling sprites into them.
 ; =====================================================================
 ClaimMemory
-            ; Allocate all game memory in banks $40-$4D (high banks, away from GS/OS)
-            ; Single block: $400000-$4DFFFF = 14 banks ($0E0000 bytes)
+            ; Allocate all game memory in banks $40-$50 (high banks, away from GS/OS)
+            ; Single block: $400000-$50FFFF = 17 banks ($110000 bytes)
             pha                        ; result space (handle hi)
             pha                        ; result space (handle lo)
-            pea    $000E              ; size hi ($0E0000 = 14 × 64KB)
+            pea    $0011              ; size hi ($110000 = 17 × 64KB)
             pea    $0000              ; size lo
             lda    MyUserId
             pha                        ; user ID
@@ -3978,6 +4124,77 @@ Tbl_TirAnim
             da     2100,4,3       ; frame 13: depth 8 (6x4 px)
             da     2116,4,3       ; frame 14: depth 9 (6x4 px)
 
+Tbl_Face
+            da     0,76,32        ; [ 0] 64x76
+            da     2436,51,20     ; [ 1] 40x51
+            da     3460,38,16     ; [ 2] 32x38
+            da     4072,30,14     ; [ 3] 28x30
+            da     4496,25,12     ; [ 4] 24x25
+            da     4800,22,10     ; [ 5] 20x22
+            da     5024,19,8      ; [ 6] 16x19
+            da     5180,15,8      ; [ 7] 16x15
+            da     5304,15,7      ; [ 8] 14x15
+            da     5413,13,7      ; [ 9] 14x13
+            da     5508,13,5      ; [10] 10x13
+            da     5577,12,5      ; [11] 10x12
+            da     5641,11,5      ; [12] 10x11
+            da     5700,9,5       ; [13] 10x9
+            da     5749,9,5       ; [14] 10x9
+            da     5798,8,3       ; [15] 6x8
+
+Tbl_Der
+            da     0,75,32        ; [ 0] 64x75
+            da     2404,50,20     ; [ 1] 40x50
+            da     3408,37,16     ; [ 2] 32x37
+            da     4004,29,12     ; [ 3] 24x29
+            da     4356,24,10     ; [ 4] 20x24
+            da     4600,21,8      ; [ 5] 16x21
+            da     4772,18,8      ; [ 6] 16x18
+            da     4920,16,6      ; [ 7] 12x16
+            da     5020,15,7      ; [ 8] 14x15
+            da     5129,13,5      ; [ 9] 10x13
+            da     5198,12,5      ; [10] 10x12
+            da     5262,10,5      ; [11] 10x10
+            da     5316,10,4      ; [12] 8x10
+            da     5360,8,4       ; [13] 8x8
+            da     5396,7,4       ; [14] 8x7
+            da     5428,7,4       ; [15] 8x7
+
+Tbl_Mid
+            da     0,39,50        ; [ 0] 100x39
+            da     1954,25,33     ; [ 1] 66x25
+            da     2783,19,25     ; [ 2] 50x19
+            da     3262,15,19     ; [ 3] 38x15
+            da     3551,13,17     ; [ 4] 34x13
+            da     3776,10,15     ; [ 5] 30x10
+            da     3930,9,12      ; [ 6] 24x9
+            da     4042,8,10      ; [ 7] 20x8
+            da     4126,7,10      ; [ 8] 20x7
+            da     4200,5,7       ; [ 9] 14x5
+            da     4239,5,7       ; [10] 14x5
+            da     4278,4,7       ; [11] 14x4
+            da     4310,4,7       ; [12] 14x4
+            da     4342,4,6       ; [13] 12x4
+            da     4370,3,6       ; [14] 12x3
+
+Tbl_Back
+            da     0,50,28        ; [ 0] 56x50
+            da     1404,33,18     ; [ 1] 36x33
+            da     2002,25,14     ; [ 2] 28x25
+            da     2356,20,12     ; [ 3] 24x20
+            da     2600,15,10     ; [ 4] 20x15
+            da     2754,14,8      ; [ 5] 16x14
+            da     2870,12,7      ; [ 6] 14x12
+            da     2958,10,6      ; [ 7] 12x10
+            da     3022,10,6      ; [ 8] 12x10
+            da     3086,8,5       ; [ 9] 10x8
+            da     3130,7,4       ; [10] 8x7
+            da     3162,8,4       ; [11] 8x8
+            da     3198,6,5       ; [12] 10x6
+            da     3232,5,4       ; [13] 8x5
+            da     3256,5,4       ; [14] 8x5
+            da     3280,5,4       ; [15] 8x5
+
 ; =====================================================================
 ; ShapeInfo — data-driven shape lookup table
 ; 6 bytes per entry: baseShape (word), maxDepth|numAnim (word), animSpeed (word)
@@ -3985,7 +4202,7 @@ Tbl_TirAnim
 ;   maxDepth:  number of depth entries (low byte)
 ;   numAnim:   number of animation frames at depth 0 (high byte)
 ;   animSpeed: FrameTimer right-shift count (1=every 2, 2=every 4, 3=every 8)
-; Index: 0=tree,1=rock,2=bush,3=bullet,4=explo,5=ship,6=robot,7=trident,8=ebullet,9=drgnHead,10=drgnBody
+; Index: 0=tree,1=rock,2=bush,3=bullet,4=explo,5=ship,6=robot,7=trident,8=ebullet,9=drgnHead,10=drgnBody,11=drgnBodyB
 ; =====================================================================
 ShapeInfo
 ;          baseShape, numAnim*256+maxDepth, animSpeed
@@ -3998,8 +4215,9 @@ ShapeInfo
             da     131,0*256+15,0     ; robot:   base 131, 15 depths, 0 anim
             da     122,4*256+5,2      ; trident: base 122, 5 depths, 4 anim, speed 2
             da     107,6*256+15,0     ; ebullet: base 107, 15 shapes, 6 rot anim (custom)
-            da     92,0*256+15,0      ; drgnHead: placeholder (uses ship shapes)
-            da     92,0*256+15,0      ; drgnBody: placeholder (uses ship shapes)
+            da     146,0*256+16,0     ; drgnHead: Face sprites, base 146, 16 depths
+            da     178,0*256+15,0     ; drgnBody: Mid sprites, base 178, 15 depths
+            da     193,0*256+16,0     ; drgnBodyB: Back sprites, base 193, 16 depths
 
 ; Ping-pong animation table: 0,1,2,3 with delay at peak before reversing
 ; Sequence: 0,1,2,3,3,3,2,1  (hold frame 3 for 3 ticks, then reverse)
@@ -4318,7 +4536,7 @@ Table_Ciel
 ; =====================================================================
 ObjArray    ds     MAX_OBJECTS*OBJ_SIZE
 
-WaveTimer   da     30000            ; DEBUG: disabled waves for test bullet
+WaveTimer   da     90               ; ~1.5 sec initial delay before first wave
 WaveType    da     0                ; 0=ships, 1=robot, 2=tridents
 ShipMoveCount da   0                ; (unused, kept for alignment)
 
@@ -4343,6 +4561,7 @@ BossActive  ds     2                    ; non-zero = boss fight in progress
 BossHealth  ds     2                    ; hits remaining
 BossHeadSlot ds    2                    ; enemy slot index of head (ObjArray offset)
 BossSegLag  ds     2                    ; frames of lag between segments
+BossDirection ds   2                    ; 0=approaching (Mid), 1=retreating (Back)
 
 ; Enemy bullet velocity arrays (4 slots, word each)
 NUM_EBULLET_SLOTS equ 4
@@ -4498,6 +4717,81 @@ Path_ArcadeShips
 ; Terminated by $FF
 ShipFireFrames  dfb  18,$FF            ; ships fire at frame 18 (mid-cruise)
 
+; Dragon looping path — dramatic sine sweep, depth 6→1→6, altitude bobbing
+; numFrames=48, loopFrame=0 (loops forever)
+; dHori (signed), dDepth (signed), altitude (unsigned)
+; Two horizontal sine cycles per one depth cycle (approach then retreat).
+; Depth changes every 5 frames for smooth scaling. Altitude bobs in 12-frame sine.
+; dHori net = 0 per 24 frames; dDepth net = 0 per 48 frames.
+Path_Dragon
+            dfb    48               ; numFrames
+            dfb    0                ; loopFrame (loops forever)
+            ; --- Approach: depth 6→1 over 24 frames, two horizontal sweeps ---
+            dfb    1,$FF,$20        ; f0:  depth 6→5, sweep right
+            dfb    2,0,$24          ; f1
+            dfb    3,0,$27          ; f2
+            dfb    3,0,$28          ; f3
+            dfb    2,0,$27          ; f4
+            dfb    1,$FF,$24        ; f5:  depth 5→4
+            dfb    $FF,0,$20        ; f6:  sweep left
+            dfb    $FE,0,$1C        ; f7
+            dfb    $FD,0,$19        ; f8
+            dfb    $FD,0,$18        ; f9
+            dfb    $FE,$FF,$19      ; f10: depth 4→3
+            dfb    $FF,0,$1C        ; f11
+            dfb    $FF,0,$20        ; f12: continue left
+            dfb    $FE,0,$24        ; f13
+            dfb    $FD,0,$27        ; f14
+            dfb    $FD,$FF,$28      ; f15: depth 3→2
+            dfb    $FE,0,$27        ; f16
+            dfb    $FF,0,$24        ; f17
+            dfb    1,0,$20          ; f18: sweep right
+            dfb    2,0,$1C          ; f19
+            dfb    3,$FF,$19        ; f20: depth 2→1
+            dfb    3,0,$18          ; f21
+            dfb    2,0,$19          ; f22
+            dfb    1,0,$1C          ; f23
+            ; --- Retreat: depth 1→6 over 24 frames, two horizontal sweeps ---
+            dfb    1,1,$20          ; f24: depth 1→2, sweep right
+            dfb    2,0,$24          ; f25
+            dfb    3,0,$27          ; f26
+            dfb    3,0,$28          ; f27
+            dfb    2,0,$27          ; f28
+            dfb    1,1,$24          ; f29: depth 2→3
+            dfb    $FF,0,$20        ; f30: sweep left
+            dfb    $FE,0,$1C        ; f31
+            dfb    $FD,0,$19        ; f32
+            dfb    $FD,0,$18        ; f33
+            dfb    $FE,1,$19        ; f34: depth 3→4
+            dfb    $FF,0,$1C        ; f35
+            dfb    $FF,0,$20        ; f36: continue left
+            dfb    $FE,0,$24        ; f37
+            dfb    $FD,0,$27        ; f38
+            dfb    $FD,1,$28        ; f39: depth 4→5
+            dfb    $FE,0,$27        ; f40
+            dfb    $FF,0,$24        ; f41
+            dfb    1,0,$20          ; f42: sweep right
+            dfb    2,0,$1C          ; f43
+            dfb    3,1,$19          ; f44: depth 5→6
+            dfb    3,0,$18          ; f45
+            dfb    2,0,$19          ; f46
+            dfb    1,0,$1C          ; f47
+
+; Dragon BossDef table
+; numSegments, headNature, bodyNature, health,
+; segLag, startDepth, pathPtr (word), startX (word), startAlt, pad
+DragonBossDef
+            dfb    6                ; numSegments (1 head + 5 body)
+            dfb    DRAGON_HEAD      ; headNature ($87)
+            dfb    DRAGON_BODY      ; bodyNature ($88)
+            dfb    20               ; health (20 hits to kill)
+            dfb    1                ; segLag (1 frame between segments, tight connected body)
+            dfb    6                ; startDepth (path approaches from depth 6)
+            da     Path_Dragon      ; pathPtr
+            da     0                ; startX offset (center)
+            dfb    $20              ; startAlt (match path altitude)
+            dfb    0                ; pad
+
 ; Reciprocal table: 256/depth for depths 0-15 (used for integer division)
 ; RecipTable[d] = round(256/d), RecipTable[0] = 0 (unused)
 RecipTable  dfb    0                ; depth 0: unused
@@ -4562,6 +4856,18 @@ Shape_Hauteur
 
             ; Robot (entries 131-145)
             dfb    96,72,56,42,34,28,23,19,16,14,11,9,8,6,5
+
+            ; Face (entries 146-161, 16 depths)
+            dfb    76,51,38,30,25,22,19,15,15,13,13,12,11,9,9,8
+
+            ; Der (entries 162-177, 16 depths)
+            dfb    75,50,37,29,24,21,18,16,15,13,12,10,10,8,7,7
+
+            ; Mid (entries 178-192, 15 depths)
+            dfb    39,25,19,15,13,10,9,8,7,5,5,4,4,4,3
+
+            ; Back (entries 193-208, 16 depths)
+            dfb    50,33,25,20,15,14,12,10,10,8,7,8,6,5,5,5
 
 ; =====================================================================
 ; MULTI lookup tables (FTA's SPACE.S)
@@ -4676,6 +4982,9 @@ MULTIT2     hex    00000000000000000000000000000000
 ; =====================================================================
 ; Quit record / app state
 ; =====================================================================
-qtRec       adrl  $0000
+qtRec       dw  $0002     ; pCount = 2
+            adrl $00000000 ; return to Finder (pathname = null)
+            dw  $0000     ; flags = 0
+
 MyDirectPage ds   2
 MyUserId     ds   2
