@@ -1132,6 +1132,12 @@ DRAGON_HEAD   equ  $87        ; dragon head (hittable boss segment)
 DRAGON_BODY   equ  $88        ; dragon body segment — Mid sprites (approaching)
 DRAGON_BODY_B equ  $89        ; dragon body segment — Back sprites (retreating)
 
+; Level script opcodes
+CMD_WAVE    equ  1             ; spawn enemy wave formation
+CMD_BOSS    equ  2             ; spawn boss fight
+CMD_SCENERY equ  3             ; spawn scripted scenery obstacle
+CMD_END     equ  $FF           ; end of script
+
 ; =====================================================================
 ; InitObjects — mark all object slots inactive
 ; =====================================================================
@@ -1166,6 +1172,16 @@ InitObjects
             cpx    #NUM_EBULLET_SLOTS*2
             bcc    :clrEB
             stz    BossActive
+            ; Init level script
+            stz    GameFrame
+            lda    #2               ; skip 2-byte header
+            sta    ScriptIdx
+            lda    #1
+            sta    ScriptActive
+            lda    #Level1Script
+            sta    ScriptPtr
+            stz    SlotLocked
+            stz    SlotIndestr
             ; Pre-seed scenery at staggered depths so they don't all
             ; pop in at once on frame 1
             ldx    #0
@@ -1233,16 +1249,29 @@ Shape_Action
             BNEL   :saNext         ; still animating
             lda    #$FFFF          ; done → deactivate
             sta    ObjArray+S_Profondeur,x
+            jsr    ClearSlotFlags
             brl    :saNext
 :saMove     ; Active: decrease depth (approach player)
             lda    ObjArray+S_Profondeur,x
             dec
             bpl    :saStore
+            jsr    ClearSlotFlags
             lda    #$FFFF          ; passed player → deactivate
 :saStore    sta    ObjArray+S_Profondeur,x
-            bra    :saNext
+            brl    :saNext
 
-:trySpawn   jsr    ALEA
+:trySpawn   ; Check if slot is locked by script
+            phx
+            txa
+            lsr
+            lsr                     ; slot index = ObjArray offset / 4
+            tax
+            lda    SlotBitTbl,x
+            and    #$00FF
+            plx
+            and    SlotLocked
+            BNEL   :saNext          ; locked — don't respawn
+            jsr    ALEA
             and    #$FF
             cmp    #$F0            ; ~6% chance to spawn per slot
             bcc    :saNext
@@ -1578,148 +1607,8 @@ Shape_Action
             ; --- Boss segment update (ring buffer follow) ---
             jsr    UpdateBoss
 
-            ; --- Wave spawn: periodically spawn a formation of 4 ships ---
-            lda    PlayerDead
-            BNEL   :wvDone            ; no new waves during death
-            lda    WaveTimer
-            beq    :waveSpawn
-            dec    WaveTimer
-            brl    :wvDone
-:waveSpawn  lda    #90              ; ~1.5 seconds between waves
-            sta    WaveTimer
-            ; Clear path state for all enemy slots
-            lda    #0
-            ldx    #0
-:wvClrPath  sta    PathPtr,x
-            sta    PathFrame,x
-            sta    LingerTimer,x
-            inx
-            inx
-            cpx    #NUM_ENEMY_SLOTS*2
-            bcc    :wvClrPath
-            ; Deactivate all enemy slots and reset boss state
-            ; so stale segments from previous waves don't linger
-            stz    BossActive
-            lda    #$FFFF
-            ldx    #ENEMY_START*OBJ_SIZE
-:wvClrSlot  sta    ObjArray+S_Profondeur,x
-            txa
-            clc
-            adc    #OBJ_SIZE
-            tax
-            cpx    #BULLET_START*OBJ_SIZE
-            bcc    :wvClrSlot
-            ; Cycle wave type: 0=ships, 1=robot, 2=tridents, 3=dragon
-            lda    WaveType
-            inc
-            cmp    #4
-            bcc    :wvOk
-            lda    #0
-:wvOk       sta    WaveType
-            ldx    #ENEMY_START*OBJ_SIZE
-            ldy    #0               ; wave slot index (0,2,4,6)
-            lda    WaveType
-            beq    :wvShips
-            cmp    #1
-            beq    :wvRobots
-            cmp    #3
-            beq    :wvDragon
-            ; --- Trident wave: spawn 3 tridents ---
-            brl    :wvTridents
-            ; --- Dragon boss ---
-:wvDragon   lda    #DragonBossDef
-            jsr    SpawnBoss
-            brl    :wvDone
-            ; --- Robot wave: spawn 2 robots in slots 8-9 ---
-:wvRobots   lda    #$0100+ROBOT_NATURE
-            sta    ObjArray+S_Nature,x
-            lda    #14
-            sta    ObjArray+S_Profondeur,x
-            stz    ObjArray+S_Altitude,x  ; ground, no direction
-            lda    Coordonnee_X
-            sec
-            sbc    #$20              ; left of center
-            sta    ObjArray+S_Coor_Hori,x
-            txa
-            clc
-            adc    #OBJ_SIZE
-            tax
-            lda    #$0100+ROBOT_NATURE
-            sta    ObjArray+S_Nature,x
-            lda    #14
-            sta    ObjArray+S_Profondeur,x
-            stz    ObjArray+S_Altitude,x
-            lda    Coordonnee_X
-            clc
-            adc    #$20              ; right of center
-            sta    ObjArray+S_Coor_Hori,x
-            brl    :wvDone
-            ; --- Ship wave: spawn 4 ships with path-based movement ---
-:wvShips    ldy    #0               ; ship counter (0,2,4,6)
-:wvLoop     lda    #$0100+SHIP_NATURE
-            sta    ObjArray+S_Nature,x
-            lda    #10              ; start at depth 10 (visible size)
-            sta    ObjArray+S_Profondeur,x
-            lda    #$00C0           ; altitude $C0, no direction byte
-            sta    ObjArray+S_Altitude,x
-            ; All ships start far left of screen
-            lda    Coordonnee_X
-            sec
-            sbc    #$A0             ; far left (off-screen at depth 10)
-            sta    ObjArray+S_Coor_Hori,x
-            ; Set path state — compute slot index from X
-            stx    _tempAlt         ; save ObjArray X
-            txa
-            sec
-            sbc    #ENEMY_START*OBJ_SIZE
-            lsr
-            lsr                     ; /4 → PathPtr word index
-            tax
-            lda    #Path_ArcadeShips
-            sta    PathPtr,x
-            lda    PathStagger,y    ; stagger start frame per ship
-            and    #$00FF
-            sta    PathFrame,x
-            ldx    _tempAlt         ; restore ObjArray X
-            txa
-            clc
-            adc    #OBJ_SIZE
-            tax
-            iny
-            iny
-            cpy    #8               ; 4 ships
-            bcc    :wvLoop
-            bra    :wvDone
-
-            ; --- Trident wave: spawn 3 in slots 8-10 ---
-:wvTridents ldy    #0
-:wvTrLoop   lda    #$0100+TRIDENT_NATURE  ; speed 1
-            sta    ObjArray+S_Nature,x
-            lda    #14
-            sta    ObjArray+S_Profondeur,x
-            ; Flying: per-trident altitude (triangle formation)
-            phy
-            tya
-            lsr                     ; Y/2 = byte index into TridentAlt
-            tay
-            lda    TridentAlt,y
-            and    #$00FF
-            ply
-            ora    WaveShipDir,y
-            sta    ObjArray+S_Altitude,x
-            ; Staggered horizontal
-            lda    WaveShipHori,y
-            clc
-            adc    Coordonnee_X
-            sta    ObjArray+S_Coor_Hori,x
-            txa
-            clc
-            adc    #OBJ_SIZE
-            tax
-            iny
-            iny
-            cpy    #6               ; 3 tridents × 2 bytes
-            bcc    :wvTrLoop
+            ; --- Level script: spawn waves/bosses/scenery by frame ---
+            jsr    RunScript
 
 :wvDone
             ; --- Player bullet slots (12-15): move toward horizon ---
@@ -1870,7 +1759,7 @@ CheckCollisions
             eor    #$FFFF
             inc
 :colDAbs    cmp    #2
-            bcs    :colNextT
+            BCSL   :colNextT
 
             ; Check horizontal proximity
             lda    ObjArray+S_Coor_Hori,x    ; bullet X
@@ -1880,7 +1769,7 @@ CheckCollisions
             eor    #$FFFF
             inc
 :colHAbs    cmp    #$10            ; within 16 world units?
-            bcs    :colNextT
+            BCSL   :colNextT
 
             ; Altitude check (skip for trees — they're tall)
             lda    _colNature
@@ -1894,11 +1783,23 @@ CheckCollisions
             eor    #$FFFF
             inc
 :colAAbs    cmp    #$18            ; within 24 altitude units?
-            bcs    :colNextT
+            BCSL   :colNextT
 
 :colHit     ; HIT! Kill bullet
             lda    #$FFFF
             sta    ObjArray+S_Profondeur,x   ; kill bullet
+
+            ; Check if target is indestructible scenery
+            phy
+            tya
+            lsr
+            lsr                     ; slot index
+            tay
+            lda    SlotBitTbl,y
+            and    #$00FF
+            ply
+            and    SlotIndestr
+            bne    :colNextB       ; indestructible — bullet dies, target stays
 
             ; Check if boss head — decrement health instead of destroying
             lda    _colNature
@@ -2062,6 +1963,377 @@ CheckFireFrame
             bra    :cffScan
 :cffFire    jsr    SpawnEnemyBullet
 :cffDone    rts
+
+; =====================================================================
+; ClearSlotFlags — clear lock/indestructible bits for slot at X
+; X = ObjArray byte offset (slot * OBJ_SIZE)
+; =====================================================================
+ClearSlotFlags
+            phx
+            phy
+            txa
+            lsr
+            lsr                     ; slot index
+            tax
+            lda    SlotBitTbl,x
+            and    #$00FF
+            eor    #$FFFF           ; invert mask
+            and    SlotLocked
+            sta    SlotLocked
+            lda    SlotBitTbl,x
+            and    #$00FF
+            eor    #$FFFF
+            and    SlotIndestr
+            sta    SlotIndestr
+            ply
+            plx
+            rts
+
+; =====================================================================
+; ClearEnemyState — deactivate all enemy slots, clear paths, reset boss
+; Called before spawning a new wave/boss from script.
+; =====================================================================
+ClearEnemyState
+            rep    #$30
+            lda    #0
+            ldx    #0
+:cesPath    sta    PathPtr,x
+            sta    PathFrame,x
+            sta    LingerTimer,x
+            inx
+            inx
+            cpx    #NUM_ENEMY_SLOTS*2
+            bcc    :cesPath
+            stz    BossActive
+            lda    #$FFFF
+            ldx    #ENEMY_START*OBJ_SIZE
+:cesSlot    sta    ObjArray+S_Profondeur,x
+            txa
+            clc
+            adc    #OBJ_SIZE
+            tax
+            cpx    #BULLET_START*OBJ_SIZE
+            bcc    :cesSlot
+            rts
+
+; =====================================================================
+; RunScript — process level script events for the current frame
+; Reads events from the script pointed to by ScriptPtr.
+; Events are sorted by frame number. Multiple events on the same frame
+; are all executed. Advances GameFrame each call.
+; =====================================================================
+RunScript
+            rep    #$30
+            lda    ScriptActive
+            beq    :rsDone
+            lda    PlayerDead
+            bne    :rsDone
+
+:rsCheck    ; Compute effective address: Y = ScriptPtr + ScriptIdx
+            lda    ScriptPtr
+            clc
+            adc    ScriptIdx
+            tay
+            ; Read next event's trigger frame
+            lda    |0,y
+            cmp    GameFrame
+            bne    :rsAdvance          ; not yet (events are sorted, so done)
+            ; Frame matches — read opcode
+            lda    |2,y
+            and    #$00FF
+            cmp    #CMD_END
+            beq    :rsEnd
+            cmp    #CMD_WAVE
+            beq    :rsWave
+            cmp    #CMD_BOSS
+            beq    :rsBoss
+            cmp    #CMD_SCENERY
+            beq    :rsScen
+            ; Unknown opcode — skip (shouldn't happen)
+            bra    :rsAdvance
+
+:rsWave     jsr    ExecWave
+            bra    :rsCheck            ; check for more events on same frame
+
+:rsBoss     jsr    ExecBoss
+            bra    :rsCheck
+
+:rsScen     jsr    ExecScenery
+            bra    :rsCheck
+
+:rsEnd      ; Check loop: read header word from ScriptPtr+0
+            ldy    ScriptPtr
+            lda    |0,y
+            cmp    #$FFFF
+            beq    :rsStop             ; no loop
+            ; Loop: reset frame counter and script index
+            stz    GameFrame
+            ; loopOffset is offset into event data (after 2-byte header)
+            clc
+            adc    #2                  ; skip header
+            sta    ScriptIdx
+            bra    :rsDone
+
+:rsStop     stz    ScriptActive
+            bra    :rsDone
+
+:rsAdvance  inc    GameFrame
+:rsDone     rts
+
+; =====================================================================
+; ExecWave — spawn an enemy wave from script event
+; ScriptIdx points to: frame(w), CMD_WAVE, nature, speed, count,
+;   startSlot, pathPtr(w), startDepth, startAlt(w),
+;   horiBase(w), horiSpacing, frameStagger
+; Total: 16 bytes per event
+; =====================================================================
+ExecWave
+            rep    #$30
+            jsr    ClearEnemyState
+
+            ; Y = absolute address of event start
+            lda    ScriptPtr
+            clc
+            adc    ScriptIdx
+            tay
+            ; Y+0,1 = frame, Y+2 = opcode, Y+3 = nature
+            lda    |3,y
+            and    #$00FF
+            sta    _ewNature
+            lda    |4,y             ; speed byte
+            and    #$00FF
+            xba                     ; speed in high byte
+            ora    _ewNature        ; [speed:nature]
+            sta    _ewNature
+            lda    |5,y             ; count
+            and    #$00FF
+            sta    _ewCount
+            lda    |6,y             ; startSlot
+            and    #$00FF
+            sta    _ewStartSlot
+            lda    |7,y             ; pathPtr (word)
+            sta    _ewPath
+            lda    |9,y             ; startDepth
+            and    #$00FF
+            sta    _ewDepth
+            lda    |10,y            ; startAlt (word)
+            sta    _ewAlt
+            lda    |12,y            ; horiBase (word)
+            sta    _ewHoriBase
+            lda    |14,y            ; horiSpacing (byte, signed)
+            and    #$00FF
+            cmp    #$80
+            bcc    :ewSpPos
+            ora    #$FF00
+:ewSpPos    sta    _ewSpacing
+            lda    |15,y            ; frameStagger
+            and    #$00FF
+            sta    _ewStagger
+
+            ; Advance ScriptIdx past this 16-byte event
+            lda    ScriptIdx
+            clc
+            adc    #16
+            sta    ScriptIdx
+
+            ; Spawn enemies
+            lda    _ewStartSlot
+            asl
+            asl
+            asl                     ; × OBJ_SIZE (8)
+            tax                     ; X = ObjArray offset
+            stz    _ewCounter      ; enemy counter (0,1,2...)
+            lda    _ewHoriBase
+            sta    _ewCurHori
+
+:ewLoop     lda    _ewNature        ; [speed:nature]
+            sta    ObjArray+S_Nature,x
+            lda    _ewDepth
+            sta    ObjArray+S_Profondeur,x
+            lda    _ewAlt
+            sta    ObjArray+S_Altitude,x
+            lda    _ewCurHori
+            clc
+            adc    Coordonnee_X
+            sta    ObjArray+S_Coor_Hori,x
+
+            ; Set path if pathPtr != 0
+            lda    _ewPath
+            beq    :ewNoPath
+            stx    _ewSaveX
+            ; Compute path slot index from ObjArray offset
+            txa
+            sec
+            sbc    #ENEMY_START*OBJ_SIZE
+            lsr
+            lsr                     ; /4 → word index
+            tax
+            lda    _ewPath
+            sta    PathPtr,x
+            ; Stagger: frame = (count-1 - counter) * stagger
+            lda    _ewCount
+            dec
+            sec
+            sbc    _ewCounter       ; (count-1) - counter
+            sta    _ewTemp
+            ; Multiply temp × stagger
+            lda    _ewStagger
+            beq    :ewNoStag
+            sta    _ewMulB
+            lda    _ewTemp
+            sta    _ewMulA
+            lda    #0
+            ldy    _ewMulA
+            beq    :ewMulDone
+:ewMulLoop  clc
+            adc    _ewMulB
+            dey
+            bne    :ewMulLoop
+:ewMulDone  sta    _ewTemp
+:ewNoStag
+            ; Store PathFrame for this slot
+            ldx    _ewSaveX
+            txa
+            sec
+            sbc    #ENEMY_START*OBJ_SIZE
+            lsr
+            lsr
+            tax
+            lda    _ewTemp
+            sta    PathFrame,x
+            ldx    _ewSaveX
+:ewNoPath
+            ; Advance to next slot
+            lda    _ewCurHori
+            clc
+            adc    _ewSpacing
+            sta    _ewCurHori
+            txa
+            clc
+            adc    #OBJ_SIZE
+            tax
+            inc    _ewCounter
+            lda    _ewCounter
+            cmp    _ewCount
+            BCCL   :ewLoop
+            rts
+
+_ewNature   ds  2
+_ewCount    ds  2
+_ewStartSlot ds 2
+_ewPath     ds  2
+_ewDepth    ds  2
+_ewAlt      ds  2
+_ewHoriBase ds  2
+_ewSpacing  ds  2
+_ewStagger  ds  2
+_ewCurHori  ds  2
+_ewSaveX    ds  2
+_ewCounter  ds  2
+_ewTemp     ds  2
+_ewMulA     ds  2
+_ewMulB     ds  2
+
+; =====================================================================
+; ExecBoss — spawn boss from script event
+; ScriptIdx points to: frame(w), CMD_BOSS, pad, bossDefPtr(w)
+; Total: 5 bytes per event (padded to 6 for word alignment)
+; =====================================================================
+ExecBoss
+            rep    #$30
+            lda    ScriptPtr
+            clc
+            adc    ScriptIdx
+            tay
+            lda    |4,y                 ; bossDefPtr (at offset 4: frame+opcode+pad)
+            jsr    SpawnBoss
+            lda    ScriptIdx
+            clc
+            adc    #6
+            sta    ScriptIdx
+            rts
+
+; =====================================================================
+; ExecScenery — spawn scripted scenery from script event
+; ScriptIdx points to: frame(w), CMD_SCENERY, slot, nature,
+;   depth, altitude, horiPos(w), flags
+; Total: 10 bytes per event
+; =====================================================================
+ExecScenery
+            rep    #$30
+            lda    ScriptPtr
+            clc
+            adc    ScriptIdx
+            tay
+            ; Y+0,1=frame, Y+2=opcode, Y+3=slot
+            lda    |3,y
+            and    #$00FF
+            sta    _esSlot
+            lda    |4,y             ; nature
+            and    #$00FF
+            sta    _esNature
+            lda    |5,y             ; depth
+            and    #$00FF
+            sta    _esDepth
+            lda    |6,y             ; altitude
+            and    #$00FF
+            sta    _esAlt
+            lda    |7,y             ; horiPos (word)
+            sta    _esHori
+            lda    |9,y             ; flags
+            and    #$00FF
+            sta    _esFlags
+
+            ; Advance ScriptIdx past 10-byte event
+            lda    ScriptIdx
+            clc
+            adc    #10
+            sta    ScriptIdx
+
+            ; Spawn into slot
+            lda    _esSlot
+            asl
+            asl
+            asl                         ; × OBJ_SIZE (8)
+            tax
+            lda    _esNature
+            sta    ObjArray+S_Nature,x
+            lda    _esDepth
+            sta    ObjArray+S_Profondeur,x
+            lda    _esAlt
+            sta    ObjArray+S_Altitude,x
+            lda    _esHori
+            clc
+            adc    Coordonnee_X
+            sta    ObjArray+S_Coor_Hori,x
+
+            ; Set slot flags
+            lda    _esSlot
+            tax
+            lda    SlotBitTbl,x
+            and    #$00FF
+            sta    _esTemp
+            lda    _esFlags
+            and    #$01                 ; bit 0 = locked
+            beq    :esNoLock
+            lda    _esTemp
+            ora    SlotLocked
+            sta    SlotLocked
+:esNoLock   lda    _esFlags
+            and    #$02                 ; bit 1 = indestructible
+            beq    :esNoInd
+            lda    _esTemp
+            ora    SlotIndestr
+            sta    SlotIndestr
+:esNoInd    rts
+
+_esSlot     ds  2
+_esNature   ds  2
+_esDepth    ds  2
+_esAlt      ds  2
+_esHori     ds  2
+_esFlags    ds  2
+_esTemp     ds  2
 
 ; =====================================================================
 ; UpdateBoss — write head position to ring buffer, update body segments
@@ -4536,9 +4808,17 @@ Table_Ciel
 ; =====================================================================
 ObjArray    ds     MAX_OBJECTS*OBJ_SIZE
 
-WaveTimer   da     90               ; ~1.5 sec initial delay before first wave
-WaveType    da     0                ; 0=ships, 1=robot, 2=tridents
+WaveTimer   da     90               ; (legacy, unused by script system)
+WaveType    da     0                ; (legacy, unused by script system)
 ShipMoveCount da   0                ; (unused, kept for alignment)
+
+; Level script state
+GameFrame   ds     2                ; global frame counter (incremented each frame)
+ScriptPtr   ds     2                ; pointer to current level script data
+ScriptIdx   ds     2                ; byte offset into script (past header)
+ScriptActive ds    2                ; non-zero = script running
+SlotLocked  ds     2                ; bitmask: locked slots (no random respawn)
+SlotIndestr ds     2                ; bitmask: indestructible slots (bullets bounce)
 
 ; =====================================================================
 ; Path-based movement state — 4 enemy slots (8-11)
@@ -4664,54 +4944,54 @@ ShipXCurve
 ;   then 3 bytes per frame: dHori (signed), dDepth (signed), altitude (unsigned)
 ; =====================================================================
 
-; Arcade Stage 1 ships: fly right across screen, then dive toward player
-; Starts at depth 10 (Decalage_Y=6) for visible horizontal movement.
-; 38 frames total. First 9 frames are padding for stagger timing.
-; Ships spawn staggered: PathFrame = 9/6/3/0 for following effect.
+; Single ship path: cruise right at depth 12 (high), then dive toward lower-left
+; Starts at depth 12 far left off-screen, altitude $C0.
+; Phase 1: fly right 15 frames at constant depth 12
+; Phase 2: approach player (dDepth=-1) curving left, descending 12 frames
+; Ship path: cruise right at depth 8 (visible), then approach toward lower-left
+; Depth 8: Decalage_Y=10, so dHori=10 → ~6 screen pixels/frame.
+; At depth 12 it was only ~1.5 px/frame — nearly invisible.
 Path_ArcadeShips
-            dfb    38               ; numFrames
+            dfb    36               ; numFrames
             dfb    $FF              ; loopFrame ($FF = no loop)
-            ; -- Padding: hold position (9 frames for stagger) --
-            dfb    0,0,$C0          ; frame 0
-            dfb    0,0,$C0          ; frame 1
-            dfb    0,0,$C0          ; frame 2
-            dfb    0,0,$C0          ; frame 3
-            dfb    0,0,$C0          ; frame 4
-            dfb    0,0,$C0          ; frame 5
-            dfb    0,0,$C0          ; frame 6
-            dfb    0,0,$C0          ; frame 7
-            dfb    0,0,$C0          ; frame 8
-            ; -- Phase 1: fly right at constant depth 10 (19 frames) --
-            dfb    8,0,$C0          ; frame 9
-            dfb    8,0,$C0          ; frame 10
-            dfb    8,0,$C0          ; frame 11
-            dfb    8,0,$C0          ; frame 12
-            dfb    8,0,$C0          ; frame 13
-            dfb    8,0,$C0          ; frame 14
-            dfb    8,0,$C0          ; frame 15
-            dfb    8,0,$C0          ; frame 16
-            dfb    8,0,$C0          ; frame 17
-            dfb    8,0,$C0          ; frame 18
-            dfb    8,0,$C0          ; frame 19
-            dfb    8,0,$C0          ; frame 20
-            dfb    8,0,$C0          ; frame 21
-            dfb    8,0,$B0          ; frame 22
-            dfb    8,0,$A0          ; frame 23
-            dfb    8,0,$90          ; frame 24
-            dfb    8,0,$80          ; frame 25
-            dfb    8,0,$70          ; frame 26
-            dfb    8,0,$60          ; frame 27
-            ; -- Phase 2: dive toward player, gentle curve (10 frames) --
-            dfb    4,$FF,$55        ; frame 28: dDepth=-1, still drifting right
-            dfb    2,$FF,$4A        ; frame 29: slowing
-            dfb    0,$FF,$40        ; frame 30: straight
-            dfb    $FE,$FF,$38      ; frame 31: dHori=-2, gentle left
-            dfb    $FC,$FF,$30      ; frame 32: dHori=-4
-            dfb    $FC,$FF,$28      ; frame 33: dHori=-4
-            dfb    $FA,$FF,$22      ; frame 34: dHori=-6
-            dfb    $FA,$FF,$1C      ; frame 35: dHori=-6
-            dfb    $F8,$FF,$16      ; frame 36: dHori=-8
-            dfb    $F8,$FF,$10      ; frame 37: dHori=-8
+            ; -- Phase 1: cruise right at depth 8, high altitude --
+            dfb    10,0,$B0         ; f0
+            dfb    10,0,$B0         ; f1
+            dfb    10,0,$B0         ; f2
+            dfb    10,0,$B0         ; f3
+            dfb    10,0,$B0         ; f4
+            dfb    10,0,$B0         ; f5
+            dfb    10,0,$B0         ; f6
+            dfb    10,0,$B0         ; f7
+            dfb    10,0,$B0         ; f8
+            dfb    10,0,$B0         ; f9
+            dfb    10,0,$B0         ; f10
+            dfb    10,0,$B0         ; f11
+            dfb    10,0,$B0         ; f12
+            dfb    10,0,$B0         ; f13
+            dfb    10,0,$B0         ; f14
+            dfb    10,0,$A8         ; f15: start descending
+            dfb    10,0,$A0         ; f16
+            dfb    8,0,$98          ; f17
+            dfb    6,0,$90          ; f18: slowing right
+            dfb    4,0,$88          ; f19
+            ; -- Phase 2: approach every other frame, curving left --
+            dfb    2,$FF,$80        ; f20: depth 8→7, still right
+            dfb    0,0,$78          ; f21: hold depth
+            dfb    $FE,$FF,$70      ; f22: depth 7→6, curving left
+            dfb    $FC,0,$68        ; f23: hold
+            dfb    $FC,$FF,$60      ; f24: depth 6→5
+            dfb    $F8,0,$58        ; f25: hold
+            dfb    $F8,$FF,$50      ; f26: depth 5→4
+            dfb    $F8,0,$48        ; f27: hold
+            dfb    $F8,$FF,$40      ; f28: depth 4→3
+            dfb    $F8,0,$38        ; f29: hold
+            dfb    $F8,$FF,$30      ; f30: depth 3→2
+            dfb    $F8,0,$28        ; f31: hold
+            dfb    $F8,$FF,$20      ; f32: depth 2→1
+            dfb    $F8,0,$18        ; f33: hold
+            dfb    $F8,$FF,$10      ; f34: depth 1→0
+            dfb    $F8,0,$08        ; f35: close, low
 
 ; Fire frame tables — which path frames trigger enemy bullet spawn
 ; Terminated by $FF
@@ -4791,6 +5071,35 @@ DragonBossDef
             da     0                ; startX offset (center)
             dfb    $20              ; startAlt (match path altitude)
             dfb    0                ; pad
+
+; Slot bit lookup: SlotBitTbl[n] = 1 << n (byte table, slots 0-15)
+SlotBitTbl  dfb    $01,$02,$04,$08,$10,$20,$40,$80
+            dfb    $01,$02,$04,$08,$10,$20,$40,$80 ; slots 8-15 (second byte)
+
+; =====================================================================
+; Level 1 Script — reproduces the original 4-wave cycle
+; Header: loopOffset (word) — byte offset to loop target within events
+;   $0000 = loop to first event, $FFFF = no loop
+; Events sorted by frame number. Each event starts with frame(word).
+; =====================================================================
+Level1Script
+            da     0                ; loopOffset = 0 → loop to first event
+            ; --- 1 ship: cruise right high, then dive lower-left ---
+            da     60               ; trigger at frame 60 (~1 sec)
+            dfb    CMD_WAVE         ; opcode
+            dfb    SHIP_NATURE      ; nature ($83)
+            dfb    1                ; speed
+            dfb    4                ; count (1 ship)
+            dfb    ENEMY_START      ; startSlot (8)
+            da     Path_ArcadeShips ; pathPtr
+            dfb    8                ; startDepth (visible size, Decalage_Y=10)
+            da     $00B0            ; startAlt (high, matches path f0)
+            da     $FF60            ; horiBase (-$A0 = far left off screen)
+            dfb    0                ; horiSpacing
+            dfb    2                ; frameStagger
+            ; --- Loop back after ship is done ---
+            da     150              ; end/loop at frame 150
+            dfb    CMD_END
 
 ; Reciprocal table: 256/depth for depths 0-15 (used for integer division)
 ; RecipTable[d] = round(256/d), RecipTable[0] = 0 (unused)
