@@ -85,8 +85,15 @@ def main():
 
     print(f"{len(frames)} frames traced; {len(inst)} enemy appearance(s); "
           f"{len(waves)} wave(s) in the level")
+    # A looping level replays its waves: keep matching groups of appearances
+    # to the waves, in order, until every appearance is accounted for.
     k = 0
-    for w in waves:
+    seq = list(waves)
+    while waves and k + sum(w["count"] for w in seq) <= len(inst) and len(seq) < 50 * len(waves):
+        seq += waves
+    for w in seq:
+        if k >= len(inst):
+            break
         path = paths[w["path"]]
         members = inst[k:k + w["count"]]
         k += w["count"]

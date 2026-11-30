@@ -7291,7 +7291,7 @@
       |                           |             |    |         |      |           00 00       |
  7074 |  1      App.Main.s   5888 | Data        | 00 |         |    6 | 00/33B3 : 7A 00 05 04 |                    da         122,4*256+5,2       ; trident: base 122, 5 depths, 4 anim, speed 2
       |                           |             |    |         |      |           02 00       |
- 7075 |  1      App.Main.s   5889 | Data        | 00 |         |    6 | 00/33B9 : 6B 00 0F 06 |                    da         107,6*256+15,0      ; ebullet: base 107, 15 shapes, 6 rot anim (custom)
+ 7075 |  1      App.Main.s   5889 | Data        | 00 |         |    6 | 00/33B9 : 6B 00 0A 06 |                    da         107,6*256+10,0      ; ebullet: base 107: 6 rotation frames (depth 0) + sizes for depth 1-9; maxDepth 10 so depth >9 clamps to 9 (was 15: drew trident shapes)
       |                           |             |    |         |      |           00 00       |
  7076 |  1      App.Main.s   5890 | Data        | 00 |         |    6 | 00/33BF : 92 00 10 00 |                    da         146,0*256+16,0      ; drgnHead: Face sprites, base 146, 16 depths
       |                           |             |    |         |      |           00 00       |

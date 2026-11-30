@@ -5886,7 +5886,7 @@ ShapeInfo
             da     92,0*256+15,0      ; ship:    base 92, 15 depths, 0 anim
             da     131,0*256+15,0     ; robot:   base 131, 15 depths, 0 anim
             da     122,4*256+5,2      ; trident: base 122, 5 depths, 4 anim, speed 2
-            da     107,6*256+15,0     ; ebullet: base 107, 15 shapes, 6 rot anim (custom)
+            da     107,6*256+10,0     ; ebullet: base 107: 6 rotation frames (depth 0) + sizes for depth 1-9; maxDepth 10 so depth >9 clamps to 9 (was 15: drew trident shapes)
             da     146,0*256+16,0     ; drgnHead: Face sprites, base 146, 16 depths
             da     178,0*256+15,0     ; drgnBody: Mid sprites, base 178, 15 depths
             da     193,0*256+16,0     ; drgnBodyB: Back sprites, base 193, 16 depths
