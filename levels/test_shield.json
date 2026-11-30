@@ -1,0 +1,30 @@
+{
+  "name": "Shield test: tridents can only be shot while open",
+  "theme": 0,
+  "speed": 16,
+  "probe_steps": [1, 20, 36, 44],
+  "probe_trace": true,
+  "probe_frames": 80,
+  "probe_invincible": true,
+  "probe_harrier": [ { "step": 0, "col": 36, "row": 59 } ],
+  "probe_fire": [13, 16, 19, 22, 25, 35, 38, 41],
+  "check_waves": true,
+  "expect_enemy_kills": 1,
+  "expect_no_kills_before_step": 33,
+  "paths": {
+    "hover_shielded": {
+      "keys": [ { "t": 0,  "x": 0, "alt": 40, "depth": 10 },
+                { "t": 10, "x": 0, "alt": 40, "depth": 2 },
+                { "t": 50, "x": 0, "alt": 40, "depth": 2 },
+                { "t": 62, "x": 0, "alt": 40, "depth": 10 } ],
+      "open": [[30, 42]],
+      "shield": "closed"
+    }
+  },
+  "events": [
+    { "dist": 3, "op": "wave", "type": "trident", "path": "hover_shielded",
+      "x": -6,
+      "formation": [ { "x": 0, "alt": 25 }, { "x": -14 }, { "x": 14 } ] },
+    { "dist": 200, "op": "end" }
+  ]
+}

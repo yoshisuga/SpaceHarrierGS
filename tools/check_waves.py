@@ -177,9 +177,21 @@ def main():
     kills = sum(1 for m in inst if m.get("killed"))
     print(f"enemies shot down: {kills}")
     if len(sys.argv) > 3:
-        need = json.load(open(sys.argv[3])).get("expect_enemy_kills")
+        spec = json.load(open(sys.argv[3]))
+        need = spec.get("expect_enemy_kills")
         if need is not None and kills < need:
             fails.append(f"  expected at least {need} enemy kill(s), got {kills}")
+        # "expect_no_kills_before_step": shots before then must be stopped
+        # (e.g. a path "shield")
+        before = spec.get("expect_no_kills_before_step")
+        if before is not None:
+            for m in inst:
+                if m.get("killed"):
+                    step = m["samples"][-1][0]["step"] + 1
+                    print(f"  kill: slot {m['slot']} at step {step}")
+                    if step < before:
+                        fails.append(f"  slot {m['slot']} was shot down at step {step}, "
+                                     f"before step {before} (it should be shielded)")
     want = sum(1 for n in shooters for _ in shooters[n])
     print(f"enemy bullets: {len(spawned)} spawned at frames {spawned}; "
           f"{want} fire frame(s) reached (8 bullet slots max)")

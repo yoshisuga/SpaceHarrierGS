@@ -2465,7 +2465,11 @@ CheckCollisions
             lda    #10
             sta    ObjArray+S_Altitude,y     ; explosion timer
 
-            ; Clear path state if this was an enemy slot
+            ; Clear path state if this was an enemy slot. X holds the bullet
+            ; being processed: keep it (it used to be clobbered here, so the
+            ; bullet loop carried on with X = path index and treated the
+            ; following enemy slots as bullets, deleting one).
+            phx
             tya
             sec
             sbc    #ENEMY_START*OBJ_SIZE
@@ -2477,7 +2481,7 @@ CheckCollisions
             sta    PathPtr,x
             sta    PathFrame,x
             sta    EnPath,x         ; wave enemy: stop following its path
-:colNoPath
+:colNoPath  plx
             lda    #8
             sta    HitFlashTimer
             bra    :colNextB       ; bullet used up, next bullet
@@ -3131,7 +3135,8 @@ ReserveEnemy
             bcc    :reFind
             sec
             rts
-:reGot      lda    _wvType
+:reGot      jsr    ClearSlotFlags   ; start unshielded (keeps X, Y)
+            lda    _wvType
             sta    ObjArray+S_Nature,x
             lda    #RESERVED_DEPTH
             sta    ObjArray+S_Profondeur,x
@@ -3178,6 +3183,7 @@ WaveEnemy
             bcc    :weSample
             ; path finished: free the slot
             ldx    _Exploreur
+            jsr    ClearSlotFlags   ; drop any shield
             lda    #$FFFF
             sta    ObjArray+S_Profondeur,x
             lda    #0
@@ -3244,6 +3250,23 @@ WaveEnemy
             bne    :weStore         ; looping path: continue from there
             lda    _wvTmp           ; no loop: freed on the next frame
 :weStore    sta    EnFrame,y
+            ; Shield (flag bit 2): shots are stopped and the enemy survives,
+            ; using the same per-slot indestructible bit as placed scenery
+            lda    _wvFire
+            and    #$0004
+            sta    _wvTmp           ; non-zero = shielded this frame
+            tya
+            clc
+            adc    #ENEMY_START*2   ; slot * 2 = SlotBitTbl index
+            tax
+            lda    SlotBitTbl,x
+            ldx    _wvTmp
+            beq    :weUnshield
+            ora    SlotIndestr
+            bra    :weShSet
+:weUnshield eor    #$FFFF
+            and    SlotIndestr
+:weShSet    sta    SlotIndestr
             lda    _wvFire
             and    #$0001
             beq    :weRts

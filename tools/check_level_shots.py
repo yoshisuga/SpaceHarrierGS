@@ -192,6 +192,9 @@ def visible_fraction(box, covers):
 def main():
     log, snapdir, outdir = sys.argv[1:4]
     os.makedirs(outdir, exist_ok=True)
+    for old in os.listdir(outdir):       # stale images from earlier runs
+        if old.startswith("shot_") and old.endswith(".png"):
+            os.remove(os.path.join(outdir, old))
     decal, frames = load_source_tables()
     lines = [json.loads(l) for l in open(log) if l.strip()]
     meta = next(l for l in lines if l["type"] == "meta")

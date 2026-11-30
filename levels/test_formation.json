@@ -14,6 +14,7 @@
                 { "t": 24, "x": 0, "alt": 40, "depth": 2 },
                 { "t": 36, "x": 0, "alt": 40, "depth": 10 } ],
       "open": [[12, 24]],
+      "shield": "closed",
       "fire": [17],
       "repeat": 2
     }

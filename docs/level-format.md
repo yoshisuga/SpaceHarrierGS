@@ -126,6 +126,10 @@ defined once at the top level of the JSON and used by `wave` events.
   it is at, and cannot collide with the player: it is hovering in front.
   Normally the animation only plays at depth 0. Example: hover at depth 2
   with `"open": [[12, 24]]` so its bullets travel to the player.
+- **`shield`** makes the enemy immune to shots on some frames: a list of
+  ranges `[[from, to]]`, or `"closed"` for every frame that isn't `open`.
+  A shot that hits a shielded enemy is stopped and the enemy survives
+  (the same per-slot indestructible bit as placed scenery).
 - **`loop`** is the frame to jump back to after the last one, or `null`
   to remove the enemy when the path ends.
 

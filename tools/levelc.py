@@ -77,6 +77,14 @@ def compile_path(name, p):
     for rng in p.get("open", []):
         a, b = rng
         opened.update(range(a, b + 1))
+    # "shield": [[from, to], ...] frames in which shots can't hurt it
+    # (flag bit 2), or "closed": shielded on every frame that isn't open
+    shield_spec = p.get("shield", [])
+    shielded = set()
+    if shield_spec != "closed":
+        for rng in shield_spec:
+            a, b = rng
+            shielded.update(range(a, b + 1))
     # "repeat": N plays the keys N times back to back (fire/open frames too)
     reps = p.get("repeat", 1)
     if not 1 <= reps <= 16:
@@ -86,7 +94,10 @@ def compile_path(name, p):
         keys = [dict(k, t=k["t"] + r * span) for r in range(reps) for k in keys]
         fire = {f + r * span for r in range(reps) for f in fire}
         opened = {f + r * span for r in range(reps) for f in opened}
+        shielded = {f + r * span for r in range(reps) for f in shielded}
     last = keys[-1]["t"]
+    if shield_spec == "closed":
+        shielded = set(range(last + 1)) - opened
     for f in fire:
         if not 0 <= f <= last:
             raise LevelError(f"path {name}: fire frame {f} outside 0..{last}")
@@ -108,7 +119,8 @@ def compile_path(name, p):
             raise LevelError(f"path {name} frame {t}: alt {alt} outside 0..255")
         z = min(max(z, 0), 255)
         out += struct.pack("<bBBB", x, alt, z,
-                           (1 if t in fire else 0) | (2 if t in opened else 0))
+                           (1 if t in fire else 0) | (2 if t in opened else 0)
+                           | (4 if t in shielded else 0))
     loop = p.get("loop")
     if loop is not None and not 0 <= loop <= last:
         raise LevelError(f"path {name}: loop frame outside 0..{last}")
