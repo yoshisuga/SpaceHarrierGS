@@ -59,6 +59,15 @@ add "$SRC/DRAGON/DER.SHP"   /s/DRAGON/DER.SHP   /s/DRAGON
 add "$SRC/DRAGON/MID.SHP"   /s/DRAGON/MID.SHP   /s/DRAGON
 add "$SRC/DRAGON/BACK.SHP"  /s/DRAGON/BACK.SHP  /s/DRAGON
 
+# Levels — compile JSON sources (docs/level-format.md) and add to /s/LEVELS.
+# The #060000 suffix tells cadius the ProDOS type (BIN $06).
+echo "==> Compiling levels..."
+mkdir -p build
+python3 tools/levelc.py levels/level1.json -o "build/L1.LVL#060000"
+$CADIUS CREATEFOLDER "$DISK" /s/LEVELS 2>/dev/null || true
+$CADIUS DELETEFILE "$DISK" /s/LEVELS/L1.LVL 2>/dev/null || true
+$CADIUS ADDFILE    "$DISK" /s/LEVELS "$(pwd)/build/L1.LVL#060000"
+
 echo "==> Copying disk image to iCloud Drive..."
 cp "$DISK" "$HOME/Library/Mobile Documents/com~apple~CloudDocs/SpaceHarrier.2mg"
 

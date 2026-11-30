@@ -110,6 +110,9 @@ Taille          equ  16
             lda    #$01              ; border 1 = loading assets
             stal   $E0C034
             rep    #$20
+            lda    #0                ; clear level magic: if LEVELS/L1.LVL is
+            stal   LEVEL_BASE        ; missing, InitLevel sees no level and
+            stal   LEVEL_BASE+2      ; runs the blank slate
             jsr    LoadAssets
 
             sep    #$20
@@ -243,10 +246,13 @@ Taille          equ  16
             ; Advance ground scroll (forward motion) — skip during death
             lda    PlayerDead
             bne    :noScroll
+            lda    ScrollSpeed
+            lsr                       ; ground step = speed / 2 (16 → 8)
+            sta    _gStep
             sep    #$20
             lda    Coordonnee_Y
             sec
-            sbc    #8                 ; scroll speed (was 1)
+            sbc    _gStep
             bpl    :yok
             clc
             adc    #30                ; wrap into 0-29 range
@@ -1138,7 +1144,31 @@ DRAGON_HEAD   equ  $87        ; dragon head (hittable boss segment)
 DRAGON_BODY   equ  $88        ; dragon body segment — Mid sprites (approaching)
 DRAGON_BODY_B equ  $89        ; dragon body segment — Back sprites (retreating)
 
-; Level script opcodes
+; Object behaviour flags (ObjFlags table) — see docs/level-format.md
+OF_SOLID    equ  $01           ; kills the player on contact
+OF_SHOOT    equ  $02           ; player bullets can hit it
+OF_TALL     equ  $04           ; bullet hits ignore altitude
+OF_LOWHIT   equ  $08           ; hits player only at depth 0 with Harrier low
+OF_FLY      equ  $10           ; flying: altitude scale floor of 12
+
+; Level file (docs/level-format.md)
+LEVEL_BASE  equ  $438000       ; bank $43, after the sidebar; max 32 KB
+LEVEL_MAGIC1 equ $4853         ; 'SH' (little-endian word)
+LEVEL_MAGIC2 equ $564C         ; 'LV'
+LEVEL_VERSION equ 1
+LOP_END     equ  0
+LOP_SPEED   equ  1
+LOP_AMBIENT equ  2
+LOP_PLACE   equ  3
+LOP_THEME   equ  4
+LOP_LOOP    equ  5
+SPEED_MIN   equ  1
+SPEED_MAX   equ  48            ; ground step = speed/2 must stay < 30
+DEFAULT_SPEED equ 16           ; Z units/frame = 1 depth step per frame
+AMB_RESERVE equ  2             ; free scenery slots ambient leaves for PLACE
+AMB_MAX     equ  8             ; max ambient mix entries
+
+; Legacy demo level script opcodes
 CMD_WAVE    equ  1             ; spawn enemy wave formation
 CMD_BOSS    equ  2             ; spawn boss fight
 CMD_SCENERY equ  3             ; spawn scripted scenery obstacle
@@ -1190,64 +1220,19 @@ InitObjects
             sta    ScriptActive
             lda    #Level1Script
             sta    ScriptPtr
-            stz    SlotLocked
-            stz    SlotIndestr
-            ; Pre-seed scenery at staggered depths so they don't all
-            ; pop in at once on frame 1
-            ldx    #0
-            ldy    #0
-:preSeed    ; Nature by slot (same as spawn: 0-2=tree, 3-5=rock, 6-7=bush)
-            txa
-            cmp    #3*OBJ_SIZE
-            bcc    :psTree2
-            cmp    #6*OBJ_SIZE
-            bcs    :psBush2
-            lda    #1
-            bra    :psNat2
-:psTree2    lda    #0
-            bra    :psNat2
-:psBush2    lda    #2
-:psNat2     sta    ObjArray+S_Nature,x
-            ; Staggered depth from InitDepths table
-            lda    InitDepths,y
-            and    #$00FF
-            sta    ObjArray+S_Profondeur,x
-            ; Rocks get altitude, others ground
-            lda    ObjArray+S_Nature,x
-            cmp    #1
-            bne    :psGnd
-            lda    #$48
-            bra    :psAlt2
-:psGnd      lda    #0
-:psAlt2     sta    ObjArray+S_Altitude,x
-            ; Spread positions using ALEA
-            jsr    ALEA
-            xba
-            and    #$007F
-            sec
-            sbc    #$0040
-            sta    ObjArray+S_Coor_Hori,x
-            txa
-            clc
-            adc    #OBJ_SIZE
-            tax
-            iny
-            cpx    #SCENERY_END*OBJ_SIZE
-            bcc    :preSeed
             FIN                     ; DEMO_MODE
+            jsr    InitLevel        ; scenery now comes from the level file
             rts
-
-; Staggered initial depths so scenery appears gradually
-InitDepths  dfb    13,9,5,11,7,14,10,6
 
 ; =====================================================================
 ; Shape_Action — move objects closer each frame, spawn new ones
 ; =====================================================================
 Shape_Action
             rep    #$30
+            stz    _ambFree
             ldx    #0
 :saLoop     lda    ObjArray+S_Profondeur,x
-            bmi    :trySpawn       ; $FFFF = inactive → try spawn
+            bmi    :saFree         ; $FFFF = inactive → count as free
             ; Check if this is an explosion (scenery got shot)
             lda    ObjArray+S_Nature,x
             and    #$00FF
@@ -1262,84 +1247,24 @@ Shape_Action
             sta    ObjArray+S_Profondeur,x
             jsr    ClearSlotFlags
             brl    :saNext
-:saMove     ; Active: decrease depth (approach player)
-            lda    ObjArray+S_Profondeur,x
-            dec
-            bpl    :saStore
-            jsr    ClearSlotFlags
-            lda    #$FFFF          ; passed player → deactivate
-:saStore    sta    ObjArray+S_Profondeur,x
+:saMove     ; Active: move closer by ScrollSpeed Z units (1/16 depth step)
+            lda    ObjZ,x
+            sec
+            sbc    ScrollSpeed
+            bmi    :saGone          ; passed the player
+            sta    ObjZ,x
+            lsr
+            lsr
+            lsr
+            lsr                     ; depth = Z >> 4
+            sta    ObjArray+S_Profondeur,x
+            brl    :saNext
+:saGone     jsr    ClearSlotFlags
+            lda    #$FFFF           ; deactivate
+            sta    ObjArray+S_Profondeur,x
             brl    :saNext
 
-:trySpawn
-            DO     DEMO_MODE
-            ELSE
-            brl    :saNext          ; blank slate: no random scenery
-            FIN
-            ; Check if slot is locked by script
-            phx
-            txa
-            lsr
-            lsr                     ; slot index = ObjArray offset / 4
-            tax
-            lda    SlotBitTbl,x
-            and    #$00FF
-            plx
-            and    SlotLocked
-            BNEL   :saNext          ; locked — don't respawn
-            jsr    ALEA
-            and    #$FF
-            cmp    #$F0            ; ~6% chance to spawn per slot
-            bcc    :saNext
-            ; Nature by slot: 0-2=tree, 3-5=rock, 6-7=bush
-            txa
-            cmp    #3*OBJ_SIZE
-            bcc    :natTree
-            cmp    #6*OBJ_SIZE
-            bcs    :natBush
-            lda    #1                ; rock
-            bra    :natSet
-:natTree    lda    #0                ; tree
-            bra    :natSet
-:natBush    lda    #2                ; bush
-:natSet     sta    ObjArray+S_Nature,x
-            ; Rocks fly in the sky; trees/bushes on ground
-            cmp    #1
-            bne    :onGround
-            ; FTA rock altitude: (ALEA & $FF) >> 3 + $38 → range $38-$57
-            jsr    ALEA
-            and    #$FF
-            lsr
-            lsr
-            lsr                       ; 0-31
-            clc
-            adc    #$38              ; altitude $38-$57 (56-87)
-            sta    ObjArray+S_Altitude,x
-            lda    #7                ; Pierre has 8 entries (depth 0-7)
-            bra    :setDepth
-:onGround   stz    ObjArray+S_Altitude,x
-            lda    #15
-:setDepth   sta    ObjArray+S_Profondeur,x
-            ; Random horizontal position: two randoms averaged → bell curve
-            ; Average of two uniform randoms clusters toward center
-            jsr    ALEA
-            sta    _tempAlt
-            jsr    ALEA
-            eor    _tempAlt
-            xba                      ; better bits from high byte
-            and    #$007F            ; 0-127, call it R1
-            sta    _tempAlt
-            jsr    ALEA
-            xba
-            and    #$007F            ; 0-127, call it R2
-            clc
-            adc    _tempAlt          ; R1+R2 = 0-254
-            lsr                      ; (R1+R2)/2 = 0-127, peaks at 64
-            sec
-            sbc    #$0040            ; -64 to +63, peaks at 0 (center)
-            clc
-            adc    Coordonnee_X
-            sta    ObjArray+S_Coor_Hori,x
+:saFree     inc    _ambFree
 
 :saNext     txa
             clc
@@ -1347,6 +1272,10 @@ Shape_Action
             tax
             cpx    #SCENERY_END*OBJ_SIZE
             BCCL   :saLoop
+
+            ; Spawn after moving, so new objects first appear at the horizon
+            jsr    RunLevel         ; advance distance, fire level events
+            jsr    AmbientSpawn     ; level-driven random scenery
 
             ; --- Enemy slots (8-11): move active enemies every frame ---
 :enLoop     lda    ObjArray+S_Profondeur,x
@@ -1758,18 +1687,18 @@ CheckCollisions
             BCSL   :colNextB       ; past last target slot
             lda    ObjArray+S_Profondeur,y
             BMIL   :colNextT       ; inactive
-            ; Skip non-hittable objects
+            ; Skip objects whose type isn't shootable (ObjFlags)
             lda    ObjArray+S_Nature,y
             and    #$00FF
-            cmp    #BULLET_NATURE
+            sta    _colNature
+            jsr    NatToIdx2
+            phx
+            tax
+            lda    ObjFlags,x
+            plx
+            sta    _colFlags
+            and    #OF_SHOOT
             BEQL   :colNextT
-            cmp    #EXPLO_NATURE
-            BEQL   :colNextT
-            cmp    #DRAGON_BODY
-            BEQL   :colNextT
-            cmp    #DRAGON_BODY_B
-            BEQL   :colNextT
-            sta    _colNature      ; save nature for altitude check
 
             ; Check depth match (within ±1)
             lda    ObjArray+S_Profondeur,y
@@ -1791,9 +1720,10 @@ CheckCollisions
 :colHAbs    cmp    #$10            ; within 16 world units?
             BCSL   :colNextT
 
-            ; Altitude check (skip for trees — they're tall)
-            lda    _colNature
-            beq    :colHit         ; nature 0 = tree, skip alt check
+            ; Altitude check (skipped for OF_TALL types, e.g. trees)
+            lda    _colFlags
+            and    #OF_TALL
+            bne    :colHit
             ; Compare bullet altitude vs target altitude
             lda    ObjArray+S_Altitude,y
             and    #$00FF
@@ -1813,10 +1743,9 @@ CheckCollisions
             phy
             tya
             lsr
-            lsr                     ; slot index
+            lsr                     ; slot*2 (SlotBitTbl word index)
             tay
             lda    SlotBitTbl,y
-            and    #$00FF
             ply
             and    SlotIndestr
             bne    :colNextB       ; indestructible — bullet dies, target stays
@@ -1877,6 +1806,7 @@ CheckCollisions
 _colBDepth  ds     2
 _colBAlt    ds     2
 _colNature  ds     2
+_colFlags   ds     2
 HitFlashTimer da   0               ; frames remaining for hit flash
 PlayerDead    da   0               ; non-zero = death animation active
 DeathTimer    da   0               ; frames remaining in death anim
@@ -1985,6 +1915,359 @@ CheckFireFrame
 :cffDone    rts
 
 ; =====================================================================
+; Level system — distance timeline, scenery events, ambient spawning.
+; Format: docs/level-format.md. The level file is loaded at LEVEL_BASE
+; (bank $43) and read with long-indexed loads: ldal LEVEL_BASE+n,x where
+; X = offset of the current event.
+; =====================================================================
+
+; InitLevel — validate the loaded level and start it. Without a valid
+; file the game runs as a blank slate (no events, no ambient scenery).
+InitLevel
+            rep    #$30
+            lda    #DEFAULT_SPEED
+            sta    ScrollSpeed
+            stz    LevelActive
+            stz    LevelEvtOn
+            stz    LevelStep
+            stz    LevelFrac
+            stz    AmbDensity
+            stz    AmbCount
+            ldal   LEVEL_BASE
+            cmp    #LEVEL_MAGIC1
+            bne    :ilDone
+            ldal   LEVEL_BASE+2
+            cmp    #LEVEL_MAGIC2
+            bne    :ilDone
+            ldal   LEVEL_BASE+4
+            and    #$00FF
+            cmp    #LEVEL_VERSION
+            bne    :ilDone
+            ldal   LEVEL_BASE+6     ; initial speed
+            jsr    SetSpeed
+            ldal   LEVEL_BASE+8     ; offset of first event
+            sta    LevelFirst
+            sta    LevelEvt
+            lda    #1
+            sta    LevelActive
+            sta    LevelEvtOn
+            ldal   LEVEL_BASE+5     ; theme ($FF = keep)
+            and    #$00FF
+            jsr    SetTheme
+:ilDone     rts
+
+; SetSpeed — A = speed in Z units/frame, clamped to SPEED_MIN..SPEED_MAX
+SetSpeed
+            cmp    #SPEED_MIN
+            bcs    :ssLoOk
+            lda    #SPEED_MIN
+:ssLoOk     cmp    #SPEED_MAX+1
+            bcc    :ssHiOk
+            lda    #SPEED_MAX
+:ssHiOk     sta    ScrollSpeed
+            rts
+
+; SetTheme — A = stage theme index; out-of-range values are ignored
+SetTheme
+            cmp    #NUM_STAGES
+            bcs    :stRts
+            sta    CurrentStage
+            jsr    ApplyStageTheme
+            rep    #$30
+:stRts      rts
+
+; RunLevel — advance the distance counter, then fire every event whose
+; distance has been reached. Called once per frame from Shape_Action.
+RunLevel
+            rep    #$30
+            lda    LevelActive
+            BEQL   :rlRts
+            ; LevelStep += (LevelFrac + ScrollSpeed) >> 4, keep the fraction
+            lda    LevelFrac
+            clc
+            adc    ScrollSpeed
+            pha
+            and    #$000F
+            sta    LevelFrac
+            pla
+            lsr
+            lsr
+            lsr
+            lsr
+            clc
+            adc    LevelStep
+            sta    LevelStep
+:rlNext     lda    LevelEvtOn
+            BEQL   :rlRts
+            ldx    LevelEvt
+            ldal   LEVEL_BASE,x     ; event distance (steps)
+            cmp    LevelStep
+            beq    :rlFire
+            BCSL   :rlRts           ; not reached yet (events are sorted)
+:rlFire     ldal   LEVEL_BASE+3,x   ; event length
+            and    #$00FF
+            cmp    #4
+            BCCL   :rlStop          ; malformed: stop rather than spin
+            sta    _lvLen
+            ldal   LEVEL_BASE+2,x   ; opcode
+            and    #$00FF
+            cmp    #LOP_END
+            BEQL   :rlStop
+            cmp    #LOP_LOOP
+            beq    :rlLoop
+            cmp    #LOP_SPEED
+            beq    :rlSpeed
+            cmp    #LOP_AMBIENT
+            beq    :rlAmb
+            cmp    #LOP_PLACE
+            beq    :rlPlace
+            cmp    #LOP_THEME
+            beq    :rlTheme
+            bra    :rlSkip          ; unknown opcode: skip it by length
+:rlSpeed    ldal   LEVEL_BASE+4,x
+            jsr    SetSpeed
+            bra    :rlSkip
+:rlTheme    ldal   LEVEL_BASE+4,x
+            and    #$00FF
+            jsr    SetTheme
+            bra    :rlSkip
+:rlAmb      jsr    LevelAmbient
+            bra    :rlSkip
+:rlPlace    ldal   LEVEL_BASE+4,x   ; type
+            and    #$00FF
+            sta    _spType
+            ldal   LEVEL_BASE+5,x   ; flags
+            and    #$00FF
+            sta    _spFlags
+            ldal   LEVEL_BASE+6,x   ; x offset (signed word)
+            sta    _spX
+            ldal   LEVEL_BASE+8,x   ; altitude
+            and    #$00FF
+            sta    _spAlt
+            jsr    SpawnScenery     ; carry set = no free slot (dropped)
+:rlSkip     lda    LevelEvt
+            clc
+            adc    _lvLen
+            sta    LevelEvt
+            brl    :rlNext
+:rlLoop     lda    LevelFirst       ; restart the timeline at distance 0
+            sta    LevelEvt
+            stz    LevelStep
+            stz    LevelFrac
+            rts                     ; resume next frame
+:rlStop     stz    LevelEvtOn       ; no more events; ambient carries on
+:rlRts      rts
+
+; LevelAmbient — load an AMBIENT event (X = event offset) into AmbDensity,
+; AmbSpread, AmbCount and AmbTbl (4 bytes per entry: type, cumWeight,
+; altMin, altMax).
+LevelAmbient
+            ldal   LEVEL_BASE+4,x   ; density
+            and    #$00FF
+            sta    AmbDensity
+            ldal   LEVEL_BASE+5,x   ; spread (clamped to 127 for the multiply)
+            and    #$00FF
+            cmp    #128
+            bcc    :laSprOk
+            lda    #127
+:laSprOk    sta    AmbSpread
+            ldal   LEVEL_BASE+6,x   ; mix entry count
+            and    #$00FF
+            cmp    #AMB_MAX+1
+            bcc    :laCntOk
+            lda    #AMB_MAX
+:laCntOk    sta    AmbCount
+            asl                     ; words to copy = count * 2
+            beq    :laDone
+            sta    _lvTmp
+            ldy    #0
+:laCopy     ldal   LEVEL_BASE+8,x
+            sta    AmbTbl,y
+            inx
+            inx
+            iny
+            iny
+            dec    _lvTmp
+            bne    :laCopy
+:laDone     rts
+
+; AmbientSpawn — random scenery from the current AMBIENT settings.
+; Each free scenery slot beyond AMB_RESERVE gets one roll per frame,
+; succeeding with probability AmbDensity/256. Uses _ambFree from the
+; scenery loop in Shape_Action.
+AmbientSpawn
+            rep    #$30
+            lda    AmbDensity
+            BEQL   :asRts
+            lda    AmbCount
+            BEQL   :asRts
+            lda    _ambFree
+            sec
+            sbc    #AMB_RESERVE
+            BEQL   :asRts
+            BMIL   :asRts
+            sta    _ambTries
+:asTry      jsr    Rand8
+            cmp    AmbDensity
+            BCSL   :asNext          ; roll failed
+            ; Pick a mix entry: first with r < cumWeight; last is catch-all
+            jsr    Rand8
+            sta    _lvTmp
+            ldy    #0
+            ldx    AmbCount
+:asPick     dex
+            beq    :asGot
+            lda    AmbTbl+1,y       ; cumWeight (low byte)
+            and    #$00FF
+            cmp    _lvTmp
+            beq    :asPickN         ; cum == r: not below, keep looking
+            bcs    :asGot           ; cum > r: this one
+:asPickN    iny
+            iny
+            iny
+            iny
+            bra    :asPick
+:asGot      lda    AmbTbl,y
+            and    #$00FF
+            sta    _spType
+            ; Altitude = altMin + (r * (altMax - altMin + 1)) >> 8
+            lda    AmbTbl+3,y
+            and    #$00FF
+            sec
+            sbc    AmbTbl+2,y       ; low byte: altMax - altMin
+            and    #$00FF
+            sta    _lvTmp           ; range - 1 (0-255)
+            lda    AmbTbl+2,y
+            and    #$00FF
+            sta    _spAlt           ; altMin
+            lda    _lvTmp
+            beq    :asAltDone       ; fixed altitude
+            inc
+            cmp    #256
+            bcc    :asAltMul
+            jsr    Rand8            ; full 0-255 range
+            bra    :asAltAdd
+:asAltMul   phy
+            tay                     ; Y = range (1-255)
+            jsr    Rand8
+            jsr    MULTI            ; A = r * range
+            xba
+            and    #$00FF           ; >> 8
+            ply
+:asAltAdd   clc
+            adc    _spAlt
+            sta    _spAlt
+:asAltDone
+            ; X offset: bell curve in -spread..+spread (average of 2 rolls)
+            jsr    Rand8
+            sta    _lvTmp
+            jsr    Rand8
+            clc
+            adc    _lvTmp
+            lsr                     ; 0-255, peaks at 128
+            pha
+            lda    AmbSpread
+            asl                     ; 2 * spread (<= 254)
+            tay
+            pla
+            jsr    MULTI            ; bell * 2*spread
+            xba
+            and    #$00FF           ; >> 8 → 0..2*spread
+            sec
+            sbc    AmbSpread
+            sta    _spX
+            stz    _spFlags
+            jsr    SpawnScenery
+:asNext     dec    _ambTries
+            BNEL   :asTry
+:asRts      rts
+
+; Rand8 — 8 fresh LFSR bits in A (0-255). ALEA only shifts one bit per
+; call, so consecutive ALEA values are strongly correlated.
+Rand8       phx
+            ldx    #8
+:r8Loop     jsr    ALEA
+            dex
+            bne    :r8Loop
+            plx
+            and    #$00FF
+            rts
+
+; SpawnScenery — place one object at the horizon in a free scenery slot.
+; In:  _spType (nature), _spX (signed offset from camera), _spAlt,
+;      _spFlags (bit 0 = indestructible)
+; Out: carry clear = spawned (X = ObjArray offset), carry set = no free slot
+SpawnScenery
+            rep    #$30
+            ldx    #0
+:spFind     lda    ObjArray+S_Profondeur,x
+            bmi    :spFound
+            txa
+            clc
+            adc    #OBJ_SIZE
+            tax
+            cpx    #SCENERY_END*OBJ_SIZE
+            bcc    :spFind
+            sec
+            rts
+:spFound    dec    _ambFree
+            lda    _spType
+            sta    ObjArray+S_Nature,x
+            lda    _spAlt
+            sta    ObjArray+S_Altitude,x
+            lda    _spX
+            clc
+            adc    Coordonnee_X
+            sta    ObjArray+S_Coor_Hori,x
+            ; Start at the type's farthest depth (ShapeInfo maxDepth - 1)
+            lda    _spType
+            jsr    NatToIdx2        ; type index * 2
+            sta    _lvTmp2
+            asl                     ; * 4
+            clc
+            adc    _lvTmp2          ; * 6 = ShapeInfo offset
+            tay
+            lda    ShapeInfo+2,y
+            and    #$00FF           ; maxDepth
+            dec
+            sta    ObjArray+S_Profondeur,x
+            asl
+            asl
+            asl
+            asl
+            ora    #$000F           ; Z at the far edge of that depth
+            sta    ObjZ,x
+            ; Indestructible flag → SlotIndestr bit for this slot
+            txa
+            lsr
+            lsr                     ; slot * 2
+            tay
+            lda    SlotBitTbl,y
+            sta    _lvTmp2
+            lda    _spFlags
+            and    #$0001
+            beq    :spDestr
+            lda    _lvTmp2
+            ora    SlotIndestr
+            bra    :spSetF
+:spDestr    lda    _lvTmp2
+            eor    #$FFFF
+            and    SlotIndestr
+:spSetF     sta    SlotIndestr
+            clc
+            rts
+
+; NatToIdx2 — A = nature code → A = type index * 2 (ShapeInfo/ObjFlags order)
+;   natures 0-2 → index 0-2;  $81+ → index 3+
+NatToIdx2   and    #$00FF
+            cmp    #$80
+            bcc    :ntLow
+            sec
+            sbc    #$81-3
+:ntLow      asl
+            rts
+
+; =====================================================================
 ; ClearSlotFlags — clear lock/indestructible bits for slot at X
 ; X = ObjArray byte offset (slot * OBJ_SIZE)
 ; =====================================================================
@@ -1993,15 +2276,13 @@ ClearSlotFlags
             phy
             txa
             lsr
-            lsr                     ; slot index
+            lsr                     ; slot*2 (SlotBitTbl word index)
             tax
             lda    SlotBitTbl,x
-            and    #$00FF
             eor    #$FFFF           ; invert mask
             and    SlotLocked
             sta    SlotLocked
             lda    SlotBitTbl,x
-            and    #$00FF
             eor    #$FFFF
             and    SlotIndestr
             sta    SlotIndestr
@@ -2320,6 +2601,12 @@ ExecScenery
             sta    ObjArray+S_Nature,x
             lda    _esDepth
             sta    ObjArray+S_Profondeur,x
+            asl
+            asl
+            asl
+            asl
+            ora    #$000F           ; Z = depth*16 + 15 (top of that depth)
+            sta    ObjZ,x
             lda    _esAlt
             sta    ObjArray+S_Altitude,x
             lda    _esHori
@@ -2329,9 +2616,9 @@ ExecScenery
 
             ; Set slot flags
             lda    _esSlot
+            asl                         ; slot*2 (SlotBitTbl word index)
             tax
             lda    SlotBitTbl,x
-            and    #$00FF
             sta    _esTemp
             lda    _esFlags
             and    #$01                 ; bit 0 = locked
@@ -3066,6 +3353,12 @@ Print_Shape
             clc
             adc    _siIdx           ; *6
 :psLookup   tay
+            ; Behaviour flags for this type (_siIdx = type index * 2)
+            phx
+            ldx    _siIdx
+            lda    ObjFlags,x
+            sta    _siFlags
+            plx
             ; Read ShapeInfo: baseShape, maxDepth, numAnim, animSpeed
             lda    ShapeInfo+0,y    ; baseShape
             sta    _siBase
@@ -3210,18 +3503,15 @@ Print_Shape
             pha                    ; 8-bit altitude
             ldx    _Profondeur
             lda    Decalage_Y,x
-            ; Only apply altitude floor for flying enemies (SHIP..TRIDENT)
-            ldx    _Exploreur
-            ldy    ObjArray+S_Nature,x
-            cpy    #SHIP_NATURE
-            bcc    :altScaleOk      ; below SHIP: use natural perspective
-            cpy    #EBULLET_NATURE
-            bcs    :altScaleOk      ; enemy bullets: no floor (must reach ground)
-            cmp    #12
+            tay                    ; Y = perspective scale
+            ; OF_FLY types get a scale floor of 12 (prevents horizon crush)
+            lda    _siFlags
+            and    #OF_FLY
+            beq    :altScaleOk
+            cpy    #12
             bcs    :altScaleOk
-            lda    #12              ; flying enemies: floor prevents horizon crush
-:altScaleOk tay
-            pla
+            ldy    #12
+:altScaleOk pla
             jsr    MULTI          ; A(8) × Y(8) → A(16)
             mx     %00
             lsr
@@ -3260,32 +3550,19 @@ Print_Shape
             lda    _Profondeur
             cmp    #2
             BCSL   :noPlHit        ; only check depth 0-1
-            ldx    _Exploreur
-            lda    ObjArray+S_Nature,x
-            and    #$00FF
-            beq    :plhTree        ; 0 = tree (obstacle)
-            cmp    #1
-            beq    :plhRock        ; 1 = rock (obstacle)
-            cmp    #SHIP_NATURE
+            ; Only OF_SOLID types hurt the player (ObjFlags)
+            lda    _siFlags
+            and    #OF_SOLID
+            BEQL   :noPlHit
+            lda    _siFlags
+            and    #OF_LOWHIT
             beq    :plhChk
-            cmp    #ROBOT_NATURE
-            beq    :plhChk
-            cmp    #TRIDENT_NATURE
-            beq    :plhChk
-            cmp    #EBULLET_NATURE
-            beq    :plhEBul
-            bra    :noPlHit
-:plhTree    ; Trees: only at depth 0 (very close) and on ground
+            ; OF_LOWHIT (trees): only at depth 0 and with the Harrier low
             lda    _Profondeur
-            bne    :noPlHit
+            BNEL   :noPlHit
             lda    HarrierRow
-            cmp    #120             ; only if harrier is low (on ground)
-            bcc    :noPlHit
-            bra    :plhChk
-:plhEBul    ; Enemy bullet: deactivate on hit
-            bra    :plhChk
-:plhRock    ; Rocks: check depth 0-1, altitude overlap with harrier
-            bra    :plhChk
+            cmp    #120
+            BCCL   :noPlHit
 :plhChk     ; Screen column overlap
             lda    _Colonne_Shape
             and    #$00FF
@@ -3424,6 +3701,7 @@ _altOffset  ds  2
 _screenRow  ds  2
 _tempAlt    ds  2
 _siIdx      ds  2               ; ShapeInfo index temp
+_siFlags    ds  2               ; ObjFlags of the object being drawn
 _siBase     ds  2               ; ShapeInfo: baseShape
 _siMaxAnim  ds  2               ; ShapeInfo: maxDepth (low) | numAnim (high)
 _siSpeed    ds  2               ; ShapeInfo: animSpeed
@@ -4511,6 +4789,24 @@ ShapeInfo
             da     178,0*256+15,0     ; drgnBody: Mid sprites, base 178, 15 depths
             da     193,0*256+16,0     ; drgnBodyB: Back sprites, base 193, 16 depths
 
+; =====================================================================
+; ObjFlags — behaviour flags per object type, same order as ShapeInfo
+; (index = NatToIdx2(nature)). See OF_* and docs/level-format.md.
+; =====================================================================
+ObjFlags
+            da     OF_SOLID+OF_SHOOT+OF_TALL+OF_LOWHIT ; tree
+            da     OF_SOLID+OF_SHOOT                  ; rock
+            da     OF_SHOOT                           ; bush
+            da     0                                  ; player bullet
+            da     0                                  ; explosion
+            da     OF_SOLID+OF_SHOOT+OF_FLY           ; ship
+            da     OF_SOLID+OF_SHOOT+OF_FLY           ; robot
+            da     OF_SOLID+OF_SHOOT+OF_FLY           ; trident
+            da     OF_SOLID+OF_SHOOT                  ; enemy bullet
+            da     OF_SHOOT                           ; dragon head
+            da     0                                  ; dragon body (Mid)
+            da     0                                  ; dragon body (Back)
+
 ; Ping-pong animation table: 0,1,2,3 with delay at peak before reversing
 ; Sequence: 0,1,2,3,3,3,2,1  (hold frame 3 for 3 ticks, then reverse)
 PINGPONG_LEN equ 8
@@ -4565,6 +4861,8 @@ AssetTbl
             adrl   _pTIRANIM
             adrl   $430000         ; SIDEBAR
             adrl   _pSIDEBAR
+            adrl   LEVEL_BASE      ; LEVELS/L1.LVL (optional; see InitLevel)
+            adrl   _pLEVEL
             adrl   0               ; sentinel
             adrl   0
 
@@ -4613,6 +4911,8 @@ _pTIRANIM   da    15
             asc   'PIC/TIRANIM.SHP'
 _pSIDEBAR   da    7
             asc   'SIDEBAR'
+_pLEVEL     da    13
+            asc   'LEVELS/L1.LVL'
 
 ; =====================================================================
 ; Stage Themes — per-stage palette data
@@ -4779,7 +5079,7 @@ _bcolor     ds    2
 _bbase      ds    2
 
 ; --- AssetPtrs: 24-bit address of each loaded asset (4 bytes/slot) ---
-AssetPtrs   ds    4*18
+AssetPtrs   ds    4*32               ; one per AssetTbl entry (22 now)
 
 ; --- Game state ---
 HarrierRow  ds    2
@@ -4827,6 +5127,30 @@ Table_Ciel
 ; Object array — MAX_OBJECTS slots × OBJ_SIZE bytes
 ; =====================================================================
 ObjArray    ds     MAX_OBJECTS*OBJ_SIZE
+ObjZ        ds     MAX_OBJECTS*OBJ_SIZE ; Z (1/16 depth), same stride as ObjArray
+
+; --- Level system (docs/level-format.md) ---
+ScrollSpeed da     DEFAULT_SPEED    ; Z units per frame
+LevelActive ds     2                ; non-zero = valid level loaded
+LevelEvtOn  ds     2                ; non-zero = events still to process
+LevelFirst  ds     2                ; offset of first event (for LOOP)
+LevelEvt    ds     2                ; offset of next event
+LevelStep   ds     2                ; distance travelled, in steps (16 Z)
+LevelFrac   ds     2                ; leftover Z units (0-15)
+AmbDensity  ds     2                ; ambient spawn chance per roll (/256)
+AmbSpread   ds     2                ; ambient X half-range (0-127)
+AmbCount    ds     2                ; ambient mix entries
+AmbTbl      ds     AMB_MAX*4        ; type, cumWeight, altMin, altMax
+_ambFree    ds     2                ; free scenery slots this frame
+_ambTries   ds     2
+_lvLen      ds     2
+_lvTmp      ds     2
+_lvTmp2     ds     2
+_spType     ds     2                ; SpawnScenery inputs
+_spX        ds     2
+_spAlt      ds     2
+_spFlags    ds     2
+_gStep      ds     2                ; ground scroll step this frame
 
 WaveTimer   da     90               ; (legacy, unused by script system)
 WaveType    da     0                ; (legacy, unused by script system)
@@ -5092,9 +5416,10 @@ DragonBossDef
             dfb    $20              ; startAlt (match path altitude)
             dfb    0                ; pad
 
-; Slot bit lookup: SlotBitTbl[n] = 1 << n (byte table, slots 0-15)
-SlotBitTbl  dfb    $01,$02,$04,$08,$10,$20,$40,$80
-            dfb    $01,$02,$04,$08,$10,$20,$40,$80 ; slots 8-15 (second byte)
+; Slot bit lookup: word table, SlotBitTbl[slot*2] = 1 << slot (slots 0-15).
+; Index with ObjArray offset / 4 (= slot * 2).
+SlotBitTbl  da     $0001,$0002,$0004,$0008,$0010,$0020,$0040,$0080
+            da     $0100,$0200,$0400,$0800,$1000,$2000,$4000,$8000
 
 ; =====================================================================
 ; Level 1 Script — reproduces the original 4-wave cycle
