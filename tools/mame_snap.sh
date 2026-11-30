@@ -36,8 +36,21 @@ cp "$SRC/SpaceHarrier#B30000" "$OUT/Start#B30000"
 for f in "$SRC"/*#000000; do
     "$CADIUS" ADDFILE "$OUT/test.hdv" $VOL "$f" >/dev/null
 done
+# Subfolders (PIC, PIC2, DRAGON, MUS): create each, then add its files one by
+# one. (cadius ADDFOLDER copies a folder's *contents* into the target, not the
+# folder itself, so it can't be used here.)
 for d in "$SRC"/*/; do
-    "$CADIUS" ADDFOLDER "$OUT/test.hdv" $VOL "${d%/}" >/dev/null
+    name=$(basename "$d")
+    "$CADIUS" CREATEFOLDER "$OUT/test.hdv" "$VOL/$name" >/dev/null
+    for f in "$d"*#*; do
+        "$CADIUS" ADDFILE "$OUT/test.hdv" "$VOL/$name" "$f" >/dev/null
+    done
+done
+# Fail loudly if an asset folder is missing (missing shapes compile to black boxes)
+for d in "$SRC"/*/; do
+    name=$(basename "$d")
+    "$CADIUS" CATALOG "$OUT/test.hdv" | grep -q "^  /$name/" \
+        || { echo "ERROR: $VOL/$name missing from test disk" >&2; exit 1; }
 done
 
 cd "$MAME_DIR"
