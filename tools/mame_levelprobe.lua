@@ -17,6 +17,12 @@
 --                    once LevelStep reaches step (the test can't move the
 --                    mouse; with no mouse input the position sticks)
 --
+--      PROBE_FIRE "7,32,..."  (optional) press fire once LevelStep reaches
+--                    each step (sets FireFlag, as the spacebar does)
+--      PROBE_INVINCIBLE=1 (optional) keep the Harrier invincible
+--
+-- Logs {"type":"explode"} when a scenery slot turns into an explosion
+-- (it was shot), and {"type":"fire"} for each fire press.
 -- Also logs {"type":"hit"} with the object table whenever PlayerDead goes
 -- 0 -> non-zero, and snapshots the frame in which the hit happened.
 
@@ -33,6 +39,12 @@ local moves = {}
 for st, c, r in string.gmatch(os.getenv("PROBE_HARRIER") or "", "(%d+):(%d+):(%d+)") do
   moves[#moves + 1] = { step = tonumber(st), col = tonumber(c), row = tonumber(r) }
 end
+local fires = {}
+for st in string.gmatch(os.getenv("PROBE_FIRE") or "", "%d+") do
+  fires[#fires + 1] = { step = tonumber(st) }
+end
+local invincible = os.getenv("PROBE_INVINCIBLE") == "1"
+local prevNat = {}
 local nfile = 0          -- MAME numbers snapshots 0000, 0001, ... in order
 local wasDead, hitPending, wasDrawing = false, nil, false
 local log = assert(io.open(os.getenv("PROBE_LOG"), "w"))
@@ -181,14 +193,42 @@ sub = emu.add_machine_frame_notifier(function()
     print(string.format("PROBE raw step %d: %s", k, table.concat(r, " ")))
   end
 
-  -- Scripted Harrier position (applied once per entry)
+  -- Scripted Harrier position: hold the latest entry whose step has been
+  -- reached, every frame (the game's mouse reads would otherwise move it)
+  local cur
   for _, m in ipairs(moves) do
-    if not m.done and k >= m.step and not st.dead then
-      sp:write_u16(base + syms.HarrierCol, m.col)
-      sp:write_u16(base + syms.HarrierRow, m.row)
-      m.done = true
-      print(string.format("PROBE harrier -> col %d row %d at step %d", m.col, m.row, k))
+    if k >= m.step then cur = m end
+  end
+  if cur and not st.dead then
+    sp:write_u16(base + syms.HarrierCol, cur.col)
+    sp:write_u16(base + syms.HarrierRow, cur.row)
+    if not cur.done then
+      cur.done = true
+      print(string.format("PROBE harrier -> col %d row %d at step %d", cur.col, cur.row, k))
     end
+  end
+
+  if invincible then sp:write_u16(base + syms.Invincible, 1) end
+  for _, f in ipairs(fires) do
+    if not f.done and k >= f.step then
+      sp:write_u16(base + syms.FireFlag, 1)
+      f.done = true
+      log:write(string.format('{"type":"fire","step":%d,"hcol":%d,"hrow":%d}\n',
+        k, w("HarrierCol"), w("HarrierRow")))
+      print(string.format("PROBE fire at step %d", k))
+    end
+  end
+  -- Scenery slot became an explosion (EXPLO_NATURE $82): it was shot
+  for slot = 0, 7 do
+    local o = slot * 8
+    local nat = w("ObjArray", o + 4) & 0xFF
+    local active = w("ObjArray", o + 2) ~= 0xFFFF
+    if active and nat == 0x82 and prevNat[slot] and prevNat[slot] ~= 0x82 then
+      log:write(string.format('{"type":"explode","step":%d,"slot":%d,"was":%d,"hori":%d,"cx":%d,"depth":%d}\n',
+        k, slot, prevNat[slot], w("ObjArray", o), w("Coordonnee_X"), w("ObjArray", o + 2)))
+      print(string.format("PROBE slot %d (nature %d) exploded at step %d", slot, prevNat[slot], k))
+    end
+    prevNat[slot] = active and nat or nil
   end
 
   -- Player hit: log the state of the frame it happened in; snapshot it once

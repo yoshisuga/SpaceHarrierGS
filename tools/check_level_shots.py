@@ -212,8 +212,11 @@ def main():
         # (its leftmost pixel moves with the run animation, so require
         # containment plus a matching top row). Skipped when scenery overlaps.
         hwin = [harrier[0] - 16, harrier[1] - 8, harrier[2] + 16, harrier[3]]
+        unmodelled = [o for o in shot["objs"] if o["nature"] not in SCENERY]
         if any(overlap(b, hwin) for b in boxes):
             report.append("  harrier  (scenery overlaps it: not checked)")
+        elif unmodelled:
+            report.append("  harrier  (bullets/explosions on screen: not checked)")
         else:
             hdet = detect(img, bg, hwin, [], static)
             if hdet:

@@ -34,11 +34,17 @@ mkdir -p build/lt && cp build/LT.LVL "build/lt/L1.LVL#060000"
 PROBE_SYMS=$(python3 tools/syms.py MAINSEG_Output.txt Decalage_Y Shape_Hauteur \
     ObjArray ObjZ LevelStep Ligne_Damier Coordonnee_X HarrierRow HarrierCol \
     PlayerDead Shape_Largeur _dsJSL _Nbr_Shape _Colonne_Shape _screenRow \
-    _Exploreur _Profondeur _siFlags _plTmp)
+    _Exploreur _Profondeur _siFlags _plTmp FireFlag Invincible)
 # Optional test-only Harrier moves: "probe_harrier": [{"step","col","row"}]
 PROBE_HARRIER=$(python3 -c 'import json,sys
 d=json.load(open(sys.argv[1]))
 print(";".join("%d:%d:%d" % (m["step"], m["col"], m["row"]) for m in d.get("probe_harrier", [])))' "$LEVEL")
+# Optional test-only fire presses and invincibility
+PROBE_FIRE=$(python3 -c 'import json,sys
+print(",".join(str(s) for s in json.load(open(sys.argv[1])).get("probe_fire", [])))' "$LEVEL")
+PROBE_INVINCIBLE=$(python3 -c 'import json,sys
+print("1" if json.load(open(sys.argv[1])).get("probe_invincible") else "0")' "$LEVEL")
+export PROBE_FIRE PROBE_INVINCIBLE
 export PROBE_SYMS PROBE_HARRIER PROBE_STEPS="$STEPS" PROBE_LOG="$OUT/levelprobe.jsonl"
 export MAME_LUA="$ROOT/tools/mame_levelprobe.lua"
 tools/mame_snap.sh 0 "$DISK"
@@ -51,5 +57,11 @@ if grep -q '"expect"' "$LEVEL"; then
     echo
     echo "== Collisions =="
     python3 tools/check_collisions.py "$LEVEL" "$OUT/levelprobe.jsonl" || status=1
+fi
+# Shooting expectations ("expect_shot": "destroyed"/"survives")
+if grep -q '"expect_shot"' "$LEVEL"; then
+    echo
+    echo "== Shooting =="
+    python3 tools/check_shooting.py "$LEVEL" "$OUT/levelprobe.jsonl" || status=1
 fi
 exit $status

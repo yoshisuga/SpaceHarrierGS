@@ -1,0 +1,33 @@
+{
+  "name": "Shooting test: player bullets vs scenery",
+  "theme": 0,
+  "speed": 16,
+  "probe_invincible": true,
+  "probe_harrier": [
+    { "step": 0,   "col": 60, "row": 140 },
+    { "step": 140, "col": 60, "row": 40 },
+    { "step": 165, "col": 60, "row": 140 }
+  ],
+  "probe_fire": [7, 32, 57, 82, 107, 127, 152, 182, 207],
+  "events": [
+    { "dist": 2,   "op": "place", "type": "tree", "x": 0,
+      "expect_shot": "destroyed", "why": "dead centre" },
+    { "dist": 27,  "op": "place", "type": "tree", "x": 14,
+      "expect_shot": "survives", "why": "visible miss to the right" },
+    { "dist": 52,  "op": "place", "type": "tree", "x": 30,
+      "expect_shot": "survives", "why": "clear miss" },
+    { "dist": 77,  "op": "place", "type": "tree", "x": 0, "indestructible": true,
+      "expect_shot": "survives", "why": "indestructible" },
+    { "dist": 102, "op": "place", "type": "bush", "x": 0,
+      "expect_shot": "destroyed", "why": "bushes are shootable" },
+    { "dist": 127, "op": "place", "type": "rock", "x": 0, "alt": 64,
+      "expect_shot": "survives", "why": "shot from the ground passes under the rock" },
+    { "dist": 152, "op": "place", "type": "rock", "x": 0, "alt": 64,
+      "expect_shot": "destroyed", "why": "Harrier raised to the rock's height" },
+    { "dist": 177, "op": "place", "type": "tree", "x": -14,
+      "expect_shot": "survives", "why": "visible miss to the left" },
+    { "dist": 202, "op": "place", "type": "tree", "x": 7,
+      "expect_shot": "destroyed", "why": "tree edge overlaps the shot" },
+    { "dist": 230, "op": "end" }
+  ]
+}
