@@ -353,6 +353,8 @@ _DrawMan    equ    *-3                ; points to the 3-byte JSL operand
             ; area to force the shadow copy from aux RAM → display ($E1).
             ; TSB dp with A=0 reads each byte and writes it back unchanged;
             ; the write triggers the hardware shadow copy.
+            rep    #$30
+            jsr    UpdateFPS          ; debug FPS readout (F toggles)
             jsr    WaitVBL            ; sync before revealing new frame
             sep    #$20
             lda    #$00
@@ -510,6 +512,173 @@ DoQuit      jsr    SHR_Off
             _MTShutDown
             _QuitGS qtRec
             brk    $00
+
+; =====================================================================
+; FPS counter (debug). F toggles it. Counts game frames against the
+; system tick counter (GetTick, 60 Hz) over ~2 s windows and draws the
+; result, e.g. "15.2", in the top-left of the sky. Drawn into the shadow
+; buffer (bank $01) after everything else, before TSBScreen copies it.
+; =====================================================================
+FPS_WINDOW  equ    120               ; ticks per measurement (2 s)
+FPS_OFFSET  equ    3*160+4           ; screen row 3, byte column 4
+
+UpdateFPS
+            rep    #$30
+            pha
+            pha
+            _GetTick
+            pla                      ; ticks, low word
+            sta    _fpsNow
+            pla                      ; high word (not needed)
+            lda    _fpsStarted
+            bne    :ufRun
+            lda    _fpsNow           ; first frame: start the window
+            sta    _fpsStart
+            stz    _fpsFrames
+            inc    _fpsStarted
+            bra    :ufDraw
+:ufRun      inc    _fpsFrames
+            lda    _fpsNow
+            sec
+            sbc    _fpsStart         ; elapsed ticks (wraps correctly)
+            cmp    #FPS_WINDOW
+            bcc    :ufDraw
+            sta    _dvD              ; divisor = elapsed ticks
+            ; fps*10 = frames * 600 / elapsed   (600 = 512+64+16+8)
+            lda    _fpsFrames
+            cmp    #109              ; keep frames*600 within 16 bits
+            bcc    :ufFrOk
+            lda    #109
+:ufFrOk     asl
+            asl
+            asl
+            sta    _fpsTmp           ; *8
+            asl
+            sta    _fpsTmp2          ; *16
+            asl
+            asl
+            sta    _dvN              ; *64
+            asl
+            asl
+            asl                      ; *512
+            clc
+            adc    _dvN
+            clc
+            adc    _fpsTmp2
+            clc
+            adc    _fpsTmp
+            sta    _dvN
+            jsr    Div16             ; _dvN = fps * 10
+            lda    _dvN
+            sta    FpsTenths
+            stz    _fpsFrames
+            lda    _fpsNow
+            sta    _fpsStart
+:ufDraw     lda    ShowFPS
+            beq    :ufRts
+            jsr    DrawFPS
+:ufRts      rts
+
+; DrawFPS — draw FpsTenths as "NN.N" (leading zero suppressed)
+DrawFPS
+            lda    FpsTenths
+            cmp    #1000
+            bcc    :dfOk
+            lda    #999
+:dfOk       sta    _dvN
+            lda    #10
+            sta    _dvD
+            jsr    Div16             ; _dvN = whole fps, _dvR = tenths
+            lda    _dvR
+            sta    _fpsDTenth
+            jsr    Div16             ; _dvN = tens, _dvR = ones (divisor still 10)
+            ldx    #FPS_OFFSET
+            lda    _dvN
+            beq    :dfNoTens         ; suppress a leading zero
+            jsr    DrawGlyph
+:dfNoTens   inx
+            inx
+            lda    _dvR
+            jsr    DrawGlyph         ; ones
+            inx
+            inx
+            lda    #10
+            jsr    DrawGlyph         ; '.'
+            inx
+            inx
+            lda    _fpsDTenth
+            jsr    DrawGlyph         ; tenths
+            rts
+
+; DrawGlyph — A = glyph (0-9 digits, 10 = '.'), X = screen offset from
+; $2000 in the shadow buffer. Glyph: 5 rows x 2 bytes (3 pixels + gap).
+DrawGlyph
+            phx
+            asl                      ; *2
+            sta    _fpsTmp
+            asl
+            asl                      ; *8
+            clc
+            adc    _fpsTmp           ; *10 bytes per glyph
+            tay
+            lda    #5
+            sta    _fpsRows
+:dgRow      lda    FpsFont,y         ; two bytes = four pixels
+            stal   $012000,x
+            iny
+            iny
+            txa
+            clc
+            adc    #160              ; next screen row
+            tax
+            dec    _fpsRows
+            bne    :dgRow
+            plx
+            rts
+
+; Div16 — unsigned _dvN / _dvD → quotient in _dvN, remainder in _dvR
+Div16
+            stz    _dvR
+            ldx    #16
+:d16Loop    asl    _dvN
+            rol    _dvR
+            lda    _dvR
+            sec
+            sbc    _dvD
+            bcc    :d16Skip
+            sta    _dvR
+            inc    _dvN
+:d16Skip    dex
+            bne    :d16Loop
+            rts
+
+; 3x5 digit font, colour 1 (black in the sky palettes). 10 bytes/glyph.
+FpsFont
+            hex    11101010101010101110 ; '0'
+            hex    01001100010001001110 ; '1'
+            hex    11100010111010001110 ; '2'
+            hex    11100010111000101110 ; '3'
+            hex    10101010111000100010 ; '4'
+            hex    11101000111000101110 ; '5'
+            hex    11101000111010101110 ; '6'
+            hex    11100010010001000100 ; '7'
+            hex    11101010111010101110 ; '8'
+            hex    11101010111000101110 ; '9'
+            hex    00000000000000000100 ; '.'
+
+ShowFPS     da     1                 ; 1 = show FPS readout (F toggles)
+FpsTenths   da     0                 ; last measured fps * 10
+_fpsNow     ds     2
+_fpsStart   ds     2
+_fpsStarted ds     2
+_fpsFrames  ds     2
+_fpsTmp     ds     2
+_fpsTmp2    ds     2
+_fpsRows    ds     2
+_fpsDTenth  ds     2
+_dvN        ds     2
+_dvD        ds     2
+_dvR        ds     2
 
 ; =====================================================================
 ; WaitVBL — wait for vertical blanking period
@@ -998,6 +1167,15 @@ HandleInput
             beq    :togInv
             cmp    #'i'
             beq    :togInv
+            cmp    #'F'              ; 'F' = toggle FPS readout
+            beq    :togFps
+            cmp    #'f'
+            beq    :togFps
+            bra    :noKey
+:togFps     rep    #$20
+            lda    ShowFPS
+            eor    #1
+            sta    ShowFPS
             bra    :noKey
 :togInv     rep    #$20
             lda    Invincible
