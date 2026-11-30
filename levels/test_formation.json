@@ -1,5 +1,5 @@
 {
-  "name": "Formation test: trident triangle advances, opens up and fires, retreats; twice",
+  "name": "Formation test: trident triangle advances, hovers open at depth 2 and fires, retreats; twice; loops",
   "theme": 0,
   "speed": 16,
   "probe_steps": [1, 6, 12, 18, 22, 26, 34, 44, 54, 60, 66, 74],
@@ -10,10 +10,11 @@
   "paths": {
     "advance_retreat": {
       "keys": [ { "t": 0,  "x": 0, "alt": 40, "depth": 10 },
-                { "t": 12, "x": 0, "alt": 40, "depth": 0 },
-                { "t": 24, "x": 0, "alt": 40, "depth": 0 },
+                { "t": 12, "x": 0, "alt": 40, "depth": 2 },
+                { "t": 24, "x": 0, "alt": 40, "depth": 2 },
                 { "t": 36, "x": 0, "alt": 40, "depth": 10 } ],
-      "fire": [14],
+      "open": [[12, 24]],
+      "fire": [17],
       "repeat": 2
     }
   },

@@ -121,6 +121,11 @@ defined once at the top level of the JSON and used by `wave` events.
   aimed at the Harrier (the enemy-bullet system: the player shot spun and
   scaled by `tools/make_ebullet.py`, spinning at depths 0-5; at most 8 in
   flight).
+- **`open`** lists frame ranges `[from, to]` (inclusive) in which an
+  animated enemy (the trident) plays its open animation at whatever depth
+  it is at, and cannot collide with the player: it is hovering in front.
+  Normally the animation only plays at depth 0. Example: hover at depth 2
+  with `"open": [[12, 24]]` so its bullets travel to the player.
 - **`loop`** is the frame to jump back to after the last one, or `null`
   to remove the enemy when the path ends.
 

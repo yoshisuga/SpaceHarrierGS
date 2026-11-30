@@ -1,0 +1,27 @@
+{
+  "name": "Enemy shooting test: hovering open tridents can be shot",
+  "theme": 0,
+  "speed": 16,
+  "probe_steps": [1, 14, 18, 22, 26],
+  "probe_trace": true,
+  "probe_frames": 70,
+  "probe_invincible": true,
+  "probe_harrier": [ { "step": 0, "col": 6, "row": 103 } ],
+  "probe_fire": [13, 16, 19, 22, 25, 28],
+  "check_waves": true,
+  "expect_enemy_kills": 1,
+  "paths": {
+    "hover_open": {
+      "keys": [ { "t": 0,  "x": 0, "alt": 40, "depth": 10 },
+                { "t": 10, "x": 0, "alt": 40, "depth": 2 },
+                { "t": 40, "x": 0, "alt": 40, "depth": 2 },
+                { "t": 52, "x": 0, "alt": 40, "depth": 10 } ],
+      "open": [[10, 40]]
+    }
+  },
+  "events": [
+    { "dist": 3, "op": "wave", "type": "trident", "path": "hover_open",
+      "formation": [ { "x": 0, "alt": 25 }, { "x": -14 }, { "x": 14 } ] },
+    { "dist": 200, "op": "end" }
+  ]
+}

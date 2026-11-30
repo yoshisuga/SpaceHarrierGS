@@ -71,7 +71,13 @@ def compile_path(name, p):
     if not keys or keys[0]["t"] != 0:
         raise LevelError(f"path {name}: keys must start at t=0")
     fire = set(p.get("fire", []))
-    # "repeat": N plays the keys N times back to back (fire frames too)
+    # "open": [[from, to], ...] frame ranges (inclusive) in which an animated
+    # enemy plays its open animation at any depth (flag bit 1)
+    opened = set()
+    for rng in p.get("open", []):
+        a, b = rng
+        opened.update(range(a, b + 1))
+    # "repeat": N plays the keys N times back to back (fire/open frames too)
     reps = p.get("repeat", 1)
     if not 1 <= reps <= 16:
         raise LevelError(f"path {name}: repeat must be 1-16")
@@ -79,6 +85,7 @@ def compile_path(name, p):
         span = keys[-1]["t"] + 1
         keys = [dict(k, t=k["t"] + r * span) for r in range(reps) for k in keys]
         fire = {f + r * span for r in range(reps) for f in fire}
+        opened = {f + r * span for r in range(reps) for f in opened}
     last = keys[-1]["t"]
     for f in fire:
         if not 0 <= f <= last:
@@ -100,7 +107,8 @@ def compile_path(name, p):
         if not 0 <= alt <= 255:
             raise LevelError(f"path {name} frame {t}: alt {alt} outside 0..255")
         z = min(max(z, 0), 255)
-        out += struct.pack("<bBBB", x, alt, z, 1 if t in fire else 0)
+        out += struct.pack("<bBBB", x, alt, z,
+                           (1 if t in fire else 0) | (2 if t in opened else 0))
     loop = p.get("loop")
     if loop is not None and not 0 <= loop <= last:
         raise LevelError(f"path {name}: loop frame outside 0..{last}")

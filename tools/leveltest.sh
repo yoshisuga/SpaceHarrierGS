@@ -38,7 +38,7 @@ PROBE_SYMS=$(python3 tools/syms.py MAINSEG_Output.txt Decalage_Y Shape_Hauteur \
     ObjArray ObjZ LevelStep Ligne_Damier Coordonnee_X HarrierRow HarrierCol \
     PlayerDead Shape_Largeur _dsJSL _Nbr_Shape _Colonne_Shape _screenRow \
     _Exploreur _Profondeur _siFlags _plTmp FireFlag Invincible \
-    ScrollSpeed CurrentStage LevelFrac LevelEvt LevelEvtOn AmbDensity)
+    ScrollSpeed CurrentStage LevelFrac LevelEvt LevelEvtOn AmbDensity EnOpen)
 # Optional test-only Harrier moves: "probe_harrier": [{"step","col","row"}]
 PROBE_HARRIER=$(python3 -c 'import json,sys
 d=json.load(open(sys.argv[1]))

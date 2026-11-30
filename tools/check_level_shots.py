@@ -240,12 +240,13 @@ def main():
         static = statics[(shot["cx"], shot["ligne"])]
         harrier = to_snap(shot["hcol"], shot["hrow"], 16, 48)
         objs = [o for o in shot["objs"] if o["nature"] in SCENERY and o["depth"] < 16
-                and not (o["nature"] == TRIDENT and o["depth"] == 0)]
+                and not (o["nature"] == TRIDENT and (o["depth"] == 0 or o.get("open")))]
         exp = [(o, expected_box(o, shot, decal, frames, hauteur)) for o in objs]
         placed = [(o, e, to_snap(e["col"], e["row"], e["w"], e["h"])) for o, e in exp if e]
         boxes = [b for _, _, b in placed]
         auxb = [b for b in (aux_box(o, shot, decal, frames, hauteur) for o in shot["objs"]
-                            if (o["nature"] in AUX or (o["nature"] == TRIDENT and o["depth"] == 0))
+                            if (o["nature"] in AUX or (o["nature"] == TRIDENT
+                                                       and (o["depth"] == 0 or o.get("open"))))
                             and o["depth"] < 16) if b]
         bg = background(img, boxes + [harrier] + auxb)
         report.append(f"step {shot['step']} (snapshot {shot['index']:04d}): "

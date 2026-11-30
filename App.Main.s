@@ -3150,6 +3150,8 @@ ReserveEnemy
             sta    EnAltOfs,y
             lda    _wvMir
             sta    EnMirror,y
+            lda    #0
+            sta    EnOpen,y
             clc
             rts
 
@@ -3190,6 +3192,9 @@ WaveEnemy
             ldal   LEVEL_BASE+3,x   ; flags
             and    #$00FF
             sta    _wvFire
+            and    #$0002           ; bit 1: play the open animation
+            lsr
+            sta    EnOpen,y
             ldal   LEVEL_BASE+1,x   ; alt
             and    #$00FF
             clc
@@ -4433,7 +4438,21 @@ Print_Shape
             and    #$FF00           ; numAnim in high byte
             beq    :psNoAnim        ; 0 = no animation
             lda    _siDepth
-            bne    :psNoAnim        ; only animate at depth 0
+            beq    :psAnimOk        ; depth 0: animate
+            ; ...or a wave enemy whose path says it is open (any depth)
+            cpx    #ENEMY_START*OBJ_SIZE
+            BCCL   :psNoAnim
+            cpx    #BULLET_START*OBJ_SIZE
+            BCSL   :psNoAnim
+            txa
+            sec
+            sbc    #ENEMY_START*OBJ_SIZE
+            lsr
+            lsr
+            tay
+            lda    EnOpen,y
+            BEQL   :psNoAnim
+:psAnimOk
 
             ; Ping-pong with delay: table-driven
             ; Sequence: 0,1,2,3,3,3,2,1  (period=8, hold 3 extra at peak)
@@ -4603,6 +4622,8 @@ Print_Shape
             tay
             lda    EnPath,y
             beq    :plhEnDepth
+            lda    EnOpen,y         ; open (hovering in front): no hit
+            BNEL   :noPlHit
             lda    #16              ; path enemies: Z < 16
             bra    :plhWin
 :plhZ
@@ -6375,6 +6396,8 @@ EnDelay     ds     NUM_ENEMY_SLOTS*2   ; frames before it appears
 EnXOfs      ds     NUM_ENEMY_SLOTS*2   ; member x offset
 EnMirror    ds     NUM_ENEMY_SLOTS*2   ; 1 = path flipped left/right
 EnAltOfs    ds     NUM_ENEMY_SLOTS*2   ; member altitude offset (formations)
+EnOpen      ds     NUM_ENEMY_SLOTS*2   ; 1 = path says open: animate at any depth,
+                                       ;     no player collision
 
 ; Boss position history ring buffer — segments trail the head
 BOSS_HIST_SIZE equ 64                   ; frames of history (must be power of 2)

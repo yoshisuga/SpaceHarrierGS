@@ -100,10 +100,13 @@ local function state()
     local o = slot * 8
     local depth = w("ObjArray", o + 2)
     if depth ~= 0xFFFF then
+      -- wave enemies: EnOpen (path says "open": animation at any depth)
+      local open = 0
+      if syms.EnOpen and slot >= 8 and slot < 16 then open = w("EnOpen", (slot - 8) * 2) end
       objs[#objs + 1] = string.format(
-        '{"slot":%d,"nature":%d,"depth":%d,"hori":%d,"alt":%d,"z":%d}',
+        '{"slot":%d,"nature":%d,"depth":%d,"hori":%d,"alt":%d,"z":%d,"open":%d}',
         slot, w("ObjArray", o + 4) & 0xFF, depth, w("ObjArray", o),
-        w("ObjArray", o + 6), w("ObjZ", o))
+        w("ObjArray", o + 6), w("ObjZ", o), open)
     end
   end
   return {

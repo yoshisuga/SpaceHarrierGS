@@ -19,6 +19,7 @@ import sys
 ENEMY_SLOTS = range(8, 16)
 EBULLET_SLOTS = range(20, 28)          # NUM_EBULLET_SLOTS = 8
 EBULLET = 0x86
+EXPLO = 0x82
 
 
 def s16(v):
@@ -73,11 +74,15 @@ def main():
     # Instances: a slot's visible run of consecutive frames
     inst, open_ = [], {}
     for f in frames:
-        vis = {o["slot"]: o for o in f["objs"]
-               if o["slot"] in ENEMY_SLOTS and o["depth"] < 16}
+        allvis = {o["slot"]: o for o in f["objs"]
+                  if o["slot"] in ENEMY_SLOTS and o["depth"] < 16}
+        vis = {k: o for k, o in allvis.items() if o["nature"] != EXPLO}
         for slot in list(open_):
             if slot not in vis or vis[slot]["nature"] != open_[slot]["nature"]:
-                inst.append(open_.pop(slot))
+                m = open_.pop(slot)
+                # shot down: the slot turned into an explosion
+                m["killed"] = slot in allvis and allvis[slot]["nature"] == EXPLO
+                inst.append(m)
         for slot, o in vis.items():
             if slot not in open_:
                 open_[slot] = {"slot": slot, "nature": o["nature"], "start": f["n"],
@@ -135,11 +140,13 @@ def main():
             if i and m["start"] - members[0]["start"] != ms["delay"] - spec[0]["delay"]:
                 fails.append(f"  member {i} started {m['start'] - members[0]['start']} frames "
                              f"after the first, expected {ms['delay'] - spec[0]['delay']}")
-            if path["loop"] == 0xFFFF and id(m) in ended_in_trace and len(m["samples"]) != path["n"]:
+            if (path["loop"] == 0xFFFF and id(m) in ended_in_trace and not m.get("killed")
+                    and len(m["samples"]) != path["n"]):
                 fails.append(f"  member {i} visible for {len(m['samples'])} frames, "
                              f"path has {path['n']}")
             print(f"  member {i}: slot {m['slot']}, frame {m['start']}{gap}, "
-                  f"{len(m['samples'])} frames on path{', mirrored' if mirror else ''}, "
+                  f"{len(m['samples'])} frames on path{', mirrored' if mirror else ''}"
+                  f"{', SHOT DOWN' if m.get('killed') else ''}, "
                   f"{'all samples match' if not bad else f'{bad} mismatch(es)'}")
 
     # Enemy bullets: each must start on a frame where a member is at a fire frame
@@ -167,6 +174,12 @@ def main():
     print(f"enemy bullets in flight at once: up to {in_flight}")
     if expect_flight is not None and in_flight != expect_flight:
         fails.append(f"  expected {expect_flight} enemy bullets in flight at once, saw {in_flight}")
+    kills = sum(1 for m in inst if m.get("killed"))
+    print(f"enemies shot down: {kills}")
+    if len(sys.argv) > 3:
+        need = json.load(open(sys.argv[3])).get("expect_enemy_kills")
+        if need is not None and kills < need:
+            fails.append(f"  expected at least {need} enemy kill(s), got {kills}")
     want = sum(1 for n in shooters for _ in shooters[n])
     print(f"enemy bullets: {len(spawned)} spawned at frames {spawned}; "
           f"{want} fire frame(s) reached (8 bullet slots max)")
