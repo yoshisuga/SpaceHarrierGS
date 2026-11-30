@@ -1174,6 +1174,7 @@ SPEED_MAX   equ  48            ; ground step = speed/2 must stay < 30
 DEFAULT_SPEED equ 16           ; Z units/frame = 1 depth step per frame
 AMB_RESERVE equ  2             ; free scenery slots ambient leaves for PLACE
 AMB_MAX     equ  8             ; max ambient mix entries
+BULLET_SI   equ  3*6           ; ShapeInfo offset of the player bullet type
 
 ; Legacy demo level script opcodes
 CMD_WAVE    equ  1             ; spawn enemy wave formation
@@ -1728,8 +1729,69 @@ CheckCollisions
             bpl    :colHAbs
             eor    #$FFFF
             inc
-:colHAbs    cmp    #$10            ; within 16 world units?
-            BCSL   :colNextT
+:colHAbs    ; Sprite overlap at the target's depth (screen bytes):
+            ;   |dx| * Decalage_Y[depth] / 16  <  (targetWidth + bulletWidth) / 2
+            ; (was a fixed |dx| < 16 world units: about 3x a tree's width,
+            ; so visible misses destroyed things)
+            cmp    #$FF
+            bcc    :colDxOk
+            lda    #$FF
+:colDxOk    sta    _colDX
+            phx
+            phy
+            lda    ObjArray+S_Profondeur,y
+            sta    _colTD           ; target depth
+            tax
+            lda    Decalage_Y,x
+            and    #$00FF
+            tay                     ; Y = perspective scale
+            lda    _colDX
+            jsr    MULTI            ; A = |dx| * scale (clobbers X)
+            lsr
+            lsr
+            lsr
+            lsr                     ; /16 → screen bytes between centres
+            sta    _colProj
+            ; Target sprite: ShapeInfo base + min(depth, maxDepth-1)
+            lda    _colNature
+            jsr    NatToIdx2
+            sta    _colTmp
+            asl
+            clc
+            adc    _colTmp          ; type index * 6
+            tax
+            lda    ShapeInfo+2,x
+            and    #$00FF
+            dec                     ; maxDepth - 1
+            cmp    _colTD
+            bcc    :colTDepth       ; maxDepth-1 < depth: use maxDepth-1
+            lda    _colTD
+:colTDepth  clc
+            adc    ShapeInfo,x      ; target shape number
+            tax
+            lda    Shape_Largeur,x
+            and    #$00FF
+            sta    _colW
+            ; Bullet sprite: bullet type's base + min(bullet depth, maxDepth-1)
+            lda    ShapeInfo+BULLET_SI+2
+            and    #$00FF
+            dec
+            cmp    _colBDepth
+            bcc    :colBDepthOk
+            lda    _colBDepth
+:colBDepthOk clc
+            adc    ShapeInfo+BULLET_SI
+            tax
+            lda    Shape_Largeur,x
+            and    #$00FF
+            clc
+            adc    _colW
+            lsr                     ; half the summed widths
+            ply
+            plx
+            cmp    _colProj
+            BEQL   :colNextT
+            BCCL   :colNextT        ; centres too far apart: no overlap
 
             ; Altitude check (skipped for OF_TALL types, e.g. trees)
             lda    _colFlags
@@ -1818,6 +1880,11 @@ _colBDepth  ds     2
 _colBAlt    ds     2
 _colNature  ds     2
 _colFlags   ds     2
+_colDX      ds     2
+_colTD      ds     2
+_colProj    ds     2
+_colTmp     ds     2
+_colW       ds     2
 HitFlashTimer da   0               ; frames remaining for hit flash
 PlayerDead    da   0               ; non-zero = death animation active
 DeathTimer    da   0               ; frames remaining in death anim

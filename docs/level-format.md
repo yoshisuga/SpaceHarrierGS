@@ -109,6 +109,13 @@ frame:
 So the player can fly over a tree, under a rock, or between two trees, and
 only a real overlap counts.
 
+**Player shots** (`CheckCollisions`) destroy an `OF_SHOOT` object when the
+bullet's depth is within 1 of the target's and their sprites overlap
+horizontally at the target's depth: `|dx| * Decalage_Y[depth] / 16` (the
+on-screen distance between centres, in bytes) is less than half the sum of
+the two sprite widths. Altitude must be within 24 units unless the type is
+`OF_TALL`. An indestructible object stops the bullet and survives.
+
 ## Binary layout (`.LVL`)
 
 Little-endian. Loaded at `LEVEL_BASE` = `$438000` (bank `$43`, after the
@@ -192,6 +199,19 @@ tools/leveltest.sh levels/test_collide.json "1,45,70,87,143,165,200"
 ```
 
 Screenshots of frames where the player is dead are skipped.
+
+**Shooting tests**: give `place` events `"expect_shot": "destroyed"` or
+`"survives"`, and list fire presses (steps) in a test-only `"probe_fire"`.
+`"probe_invincible": true` keeps the Harrier alive while targets reach
+it. `tools/check_shooting.py` matches each logged explosion to the object
+that was shot. See `levels/test_shoot.json`:
+
+```bash
+tools/leveltest.sh levels/test_shoot.json "1,11,36,61,86,111,131,156,186,211,225"
+```
+
+`probe_harrier` positions are held every frame, so mouse input can't move
+the Harrier during a test.
 
 Debug aids in the probe: `PROBE_RAW=N` prints the raw scenery slots for
 each step up to N, and `PROBE_WATCH=lo-hi` logs the code address of every
