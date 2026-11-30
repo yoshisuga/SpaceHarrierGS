@@ -13,6 +13,12 @@
 
             mx     %00
 
+; === Build mode ===
+; 1 = original demo (random scenery, scripted waves, boss, debug bullets)
+; 0 = blank slate: sky, mountains, ground scroll and the Harrier only.
+; The demo as it stood is also preserved at git tag demo-1.
+DEMO_MODE   equ    0
+
 ; === Hardware registers ===
 NEW_VIDEO_REG equ  $E0C029
 SHADOW_REG    equ  $E1C035
@@ -1172,8 +1178,12 @@ InitObjects
             cpx    #NUM_EBULLET_SLOTS*2
             bcc    :clrEB
             stz    BossActive
-            ; Init level script
             stz    GameFrame
+            stz    ScriptActive
+            stz    SlotLocked
+            stz    SlotIndestr
+            DO     DEMO_MODE
+            ; Init level script
             lda    #2               ; skip 2-byte header
             sta    ScriptIdx
             lda    #1
@@ -1224,6 +1234,7 @@ InitObjects
             iny
             cpx    #SCENERY_END*OBJ_SIZE
             bcc    :preSeed
+            FIN                     ; DEMO_MODE
             rts
 
 ; Staggered initial depths so scenery appears gradually
@@ -1260,7 +1271,12 @@ Shape_Action
 :saStore    sta    ObjArray+S_Profondeur,x
             brl    :saNext
 
-:trySpawn   ; Check if slot is locked by script
+:trySpawn
+            DO     DEMO_MODE
+            ELSE
+            brl    :saNext          ; blank slate: no random scenery
+            FIN
+            ; Check if slot is locked by script
             phx
             txa
             lsr
@@ -1608,7 +1624,9 @@ Shape_Action
             jsr    UpdateBoss
 
             ; --- Level script: spawn waves/bosses/scenery by frame ---
+            DO     DEMO_MODE
             jsr    RunScript
+            FIN
 
 :wvDone
             ; --- Player bullet slots (12-15): move toward horizon ---
@@ -1627,7 +1645,9 @@ Shape_Action
             cpx    #EBULLET_START*OBJ_SIZE
             bcc    :saLoop2
 
+            DO     DEMO_MODE
             jsr    TestEnemyBullet    ; DEBUG: spawn test bullet
+            FIN
 
             ; --- Enemy bullet slots (16-19): timer-based depth ---
 EBUL_TICK   equ    2                ; frames between depth decrements
