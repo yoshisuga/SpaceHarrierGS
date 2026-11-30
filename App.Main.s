@@ -1148,8 +1148,15 @@ DRAGON_BODY_B equ  $89        ; dragon body segment — Back sprites (retreating
 OF_SOLID    equ  $01           ; kills the player on contact
 OF_SHOOT    equ  $02           ; player bullets can hit it
 OF_TALL     equ  $04           ; bullet hits ignore altitude
-OF_LOWHIT   equ  $08           ; hits player only at depth 0 with Harrier low
+                               ; ($08 was OF_LOWHIT; box overlap replaced it)
 OF_FLY      equ  $10           ; flying: altitude scale floor of 12
+
+; Harrier collision hitbox, relative to the sprite's top-left
+; (sprite is 16 bytes x 48 rows; the hitbox is the body)
+HIT_X0      equ  4             ; bytes
+HIT_X1      equ  12            ; bytes (exclusive)
+HIT_Y0      equ  6             ; rows
+HIT_Y1      equ  46            ; rows (exclusive)
 
 ; Level file (docs/level-format.md)
 LEVEL_BASE  equ  $438000       ; bank $43, after the sidebar; max 32 KB
@@ -1276,6 +1283,10 @@ Shape_Action
             ; Spawn after moving, so new objects first appear at the horizon
             jsr    RunLevel         ; advance distance, fire level events
             jsr    AmbientSpawn     ; level-driven random scenery
+
+            ; The enemy loop starts at the first enemy slot. (It used to rely
+            ; on X left over from the scenery loop; the calls above clobber X.)
+            ldx    #ENEMY_START*OBJ_SIZE
 
             ; --- Enemy slots (8-11): move active enemies every frame ---
 :enLoop     lda    ObjArray+S_Profondeur,x
@@ -1863,6 +1874,9 @@ Tir_Action
             ; Approx 2/7 ≈ 0.286: use (delta/4) + (delta/32) ≈ 0.281
             lda    HarrierCol
             and    #$FF
+            clc
+            adc    #8                ; Harrier centre (sprite is 16 bytes);
+                                     ; sprites are drawn centred on their x
             sec
             sbc    #$40              ; signed screen delta from center
             sta    _tempAlt          ; save signed delta
@@ -3483,6 +3497,17 @@ Print_Shape
             inc                    ; negate
 :psPos      clc
             adc    #$40            ; center on screen
+            ; Anchor the sprite on its centre: x is the object's centre,
+            ; so the left edge is half the sprite's width further left.
+            sta    _plTmp
+            ldx    _Nbr_Shape
+            lda    Shape_Largeur,x
+            and    #$00FF
+            lsr                    ; width / 2
+            eor    #$FFFF
+            inc                    ; negate
+            clc
+            adc    _plTmp
             ; Bounds check (matches FTA):
             ; Accept $FFE0-$FFFF (partial left edge) and $0000-$007F
             cmp    #$FFE0            ; col >= -32?
@@ -3544,44 +3569,76 @@ Print_Shape
             sta    _screenRow      ; save screen row for collision
             tax                    ; X = screen row
 
-            ; --- Player-enemy collision (uses screen coords) ---
+            ; --- Player collision: sprite box vs Harrier hitbox ---
+            ; Hit when an OF_SOLID object reaches the player's plane this
+            ; frame AND its drawn box overlaps the Harrier hitbox.
             lda    PlayerDead
             BNEL   :noPlHit        ; already dead
-            lda    _Profondeur
-            cmp    #2
-            BCSL   :noPlHit        ; only check depth 0-1
-            ; Only OF_SOLID types hurt the player (ObjFlags)
             lda    _siFlags
             and    #OF_SOLID
             BEQL   :noPlHit
-            lda    _siFlags
-            and    #OF_LOWHIT
-            beq    :plhChk
-            ; OF_LOWHIT (trees): only at depth 0 and with the Harrier low
-            lda    _Profondeur
-            BNEL   :noPlHit
-            lda    HarrierRow
-            cmp    #120
-            BCCL   :noPlHit
-:plhChk     ; Screen column overlap
-            lda    _Colonne_Shape
+            ; When: scenery uses Z (Z < max(16, ScrollSpeed), so fast
+            ; speeds can't skip past depth 0); enemies (no Z yet): depth 0-1
+            ldx    _Exploreur
+            cpx    #SCENERY_END*OBJ_SIZE
+            bcs    :plhEnDepth
+            lda    ScrollSpeed
+            cmp    #16
+            bcs    :plhWin
+            lda    #16
+:plhWin     sta    _plTmp
+            lda    ObjZ,x
+            cmp    _plTmp
+            BCSL   :noPlHit
+            bra    :plhBox
+:plhEnDepth lda    _Profondeur
+            cmp    #2
+            BCSL   :noPlHit
+:plhBox     ; Horizontal (bytes). Columns can be negative (left overhang),
+            ; so bias everything by $100 and compare unsigned.
+            ldx    _Nbr_Shape
+            lda    Shape_Largeur,x
             and    #$00FF
-            sec
-            sbc    HarrierCol
-            bpl    :plhAbs
-            eor    #$FFFF
-            inc
-:plhAbs     cmp    #8              ; within 8 bytes (~16 pixels)
-            bcs    :noPlHit
-            ; Screen row overlap
-            lda    _screenRow
-            sec
-            sbc    HarrierRow
-            bpl    :plvAbs
-            eor    #$FFFF
-            inc
-:plvAbs     cmp    #40             ; within 40 rows (sprite height)
-            bcs    :noPlHit
+            bne    :plhW
+            lda    #8               ; width unknown: assume 8 bytes
+:plhW       clc
+            adc    _Colonne_Shape
+            clc
+            adc    #$100
+            sta    _plTmp           ; object right edge (exclusive) + bias
+            lda    HarrierCol
+            clc
+            adc    #HIT_X0+$100
+            cmp    _plTmp
+            BCSL   :noPlHit         ; hitbox starts right of object
+            lda    _Colonne_Shape
+            clc
+            adc    #$100
+            sta    _plTmp           ; object left edge + bias
+            lda    HarrierCol
+            clc
+            adc    #HIT_X1+$100
+            cmp    _plTmp
+            BEQL   :noPlHit
+            BCCL   :noPlHit         ; hitbox ends left of object
+            ; Vertical (rows): object rows [_screenRow, _screenRow+height)
+            ldx    _Nbr_Shape
+            lda    Shape_Hauteur,x
+            and    #$00FF
+            clc
+            adc    _screenRow
+            sta    _plTmp           ; object bottom (exclusive)
+            lda    HarrierRow
+            clc
+            adc    #HIT_Y0
+            cmp    _plTmp
+            BCSL   :noPlHit         ; hitbox starts below object
+            lda    HarrierRow
+            clc
+            adc    #HIT_Y1
+            cmp    _screenRow
+            BEQL   :noPlHit
+            BCCL   :noPlHit         ; hitbox ends above object
             ; HIT! Check invincibility first
             lda    Invincible
             bne    :noPlHit          ; invincible → skip death
@@ -3702,6 +3759,7 @@ _screenRow  ds  2
 _tempAlt    ds  2
 _siIdx      ds  2               ; ShapeInfo index temp
 _siFlags    ds  2               ; ObjFlags of the object being drawn
+_plTmp      ds  2               ; player collision temp
 _siBase     ds  2               ; ShapeInfo: baseShape
 _siMaxAnim  ds  2               ; ShapeInfo: maxDepth (low) | numAnim (high)
 _siSpeed    ds  2               ; ShapeInfo: animSpeed
@@ -4261,6 +4319,13 @@ CompileOneType
             clc
             adc    #6
             sta    _FrmIdx
+            ; Record this shape's width (bytes) for collision boxes:
+            ; Shape_Largeur[_TblNb] = _NbCol
+            ldx    $0C
+            sep    #$20
+            lda    $10
+            sta    Shape_Largeur,x
+            rep    #$20
             ; Compile this frame
             lda    MyDirectPage
             jsr    Create_Sprite
@@ -4794,7 +4859,7 @@ ShapeInfo
 ; (index = NatToIdx2(nature)). See OF_* and docs/level-format.md.
 ; =====================================================================
 ObjFlags
-            da     OF_SOLID+OF_SHOOT+OF_TALL+OF_LOWHIT ; tree
+            da     OF_SOLID+OF_SHOOT+OF_TALL          ; tree
             da     OF_SOLID+OF_SHOOT                  ; rock
             da     OF_SHOOT                           ; bush
             da     0                                  ; player bullet
@@ -5151,6 +5216,7 @@ _spX        ds     2
 _spAlt      ds     2
 _spFlags    ds     2
 _gStep      ds     2                ; ground scroll step this frame
+Shape_Largeur ds   256              ; width in bytes per shape number (set by CompileOneType)
 
 WaveTimer   da     90               ; (legacy, unused by script system)
 WaveType    da     0                ; (legacy, unused by script system)

@@ -36,17 +36,16 @@ tables, indexed the same way:
 
 | Flag | Bit | Meaning |
 |------|-----|---------|
-| `OF_SOLID` | $01 | Kills the player on contact (depth 0-1, screen overlap) |
+| `OF_SOLID` | $01 | Kills the player on contact (see Collisions below) |
 | `OF_SHOOT` | $02 | Player bullets can hit it |
 | `OF_TALL` | $04 | Bullet hits ignore altitude (tall objects) |
-| `OF_LOWHIT` | $08 | Only hits the player at depth 0 when the Harrier is low (row >= 120) |
 | `OF_FLY` | $10 | Flying enemy: altitude scale floor of 12 (no horizon crush) |
 
 Scenery types available now:
 
 | Name | `type` | Depth sizes | Flags |
 |------|--------|-------------|-------|
-| `tree` | 0 | 16 | SOLID, SHOOT, TALL, LOWHIT |
+| `tree` | 0 | 16 | SOLID, SHOOT, TALL |
 | `rock` | 1 | 8 | SOLID, SHOOT |
 | `bush` | 2 | 14 | SHOOT |
 
@@ -55,8 +54,8 @@ For example, rocks only have 8 sizes, so they appear at depth 7.
 
 ## Horizontal position and altitude
 
-- `x` is a signed offset in world units from the camera centre at spawn
-  time. Objects then move with the camera, so the player dodges by moving
+- `x` is the object's **centre**, as a signed offset in world units from
+  the camera centre at spawn time (sprites are drawn centred on it). Objects then move with the camera, so the player dodges by moving
   the Harrier, not by panning. At depth 0 one world unit is about 3.5 screen
   pixels. Practical range is about -128..127; the ambient spread default is 64.
 - `alt` is 0-255. 0 is on the ground. The screen lift is `alt * scale / 32`.
@@ -92,6 +91,23 @@ Events are sorted by `dist` when compiled. Several events can share a `dist`.
 | `theme` | `theme` 0-4 | Switches the stage colour theme. |
 | `loop` | none | Restarts the event list at distance 0 (endless test levels). |
 | `end` | none | Stops event processing. Ambient spawning carries on. |
+
+## Collisions
+
+The player is hit by an `OF_SOLID` object when both are true in the same
+frame:
+
+1. **It reaches the player's plane.** For scenery: `Z < max(16, speed)`,
+   meaning it would pass the player within one frame. A fast speed can't
+   skip over it. Enemies (no Z yet) use depth 0-1.
+2. **Its drawn sprite box overlaps the Harrier hitbox.** The box is the
+   sprite's real width (`Shape_Largeur`, recorded when the sprite is
+   compiled) by its height (`Shape_Hauteur`), at its screen position. The
+   hitbox is the Harrier's body: bytes `HIT_X0..HIT_X1` (4..12) and rows
+   `HIT_Y0..HIT_Y1` (6..46) of the 16-byte x 48-row sprite.
+
+So the player can fly over a tree, under a rock, or between two trees, and
+only a real overlap counts.
 
 ## Binary layout (`.LVL`)
 
@@ -162,6 +178,26 @@ Output goes to `.mametest/levelcheck/`: `report.txt`, one annotated image
 per step (red = expected box, cyan = drawn pixels) and `sheet.png`. The
 script exits with status 1 if any object is missing or misplaced by more
 than 2 pixels.
+
+**Collision tests**: give `place` events `"expect": "hit"` or `"miss"`
+(and a `"why"` note) and `tools/leveltest.sh` also runs
+`tools/check_collisions.py`, which matches each logged player hit to the
+object that caused it. A test-only `"probe_harrier": [{"step", "col",
+"row"}]` list moves the Harrier when `LevelStep` reaches each step. The
+compiler ignores `expect`, `why` and `probe_harrier`. See
+`levels/test_collide.json`:
+
+```bash
+tools/leveltest.sh levels/test_collide.json "1,45,70,87,143,165,200"
+```
+
+Screenshots of frames where the player is dead are skipped.
+
+Debug aids in the probe: `PROBE_RAW=N` prints the raw scenery slots for
+each step up to N, and `PROBE_WATCH=lo-hi` logs the code address of every
+write to that range of `ObjArray` (that is how the enemy loop bug was
+found). On timeout the probe prints the CPU state, any bad `TABLE_ROUT`
+entries and `Print_Shape`'s working variables.
 
 Objects whose sprite would start past either screen edge are skipped by
 the engine and reported as "off screen". Sprites that overhang the left or
