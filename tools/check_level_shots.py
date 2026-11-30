@@ -28,7 +28,14 @@ SRC = os.path.join(os.path.dirname(__file__), "..", "App.Main.s")
 # nature -> (name, ShapeInfo base shape, depth count, frame table label)
 SCENERY = {0: ("tree", 24, 16, "Tbl_Tree"),
            1: ("rock", 62, 8, "Tbl_Pierre"),
-           2: ("bush", 78, 14, "Tbl_Buisson")}
+           2: ("bush", 78, 14, "Tbl_Buisson"),
+           0x83: ("ship", 92, 15, "Tbl_Ship")}
+FLY = {0x83}            # OF_FLY: altitude scale floor of 12
+# Objects drawn but not checked: their boxes are only excluded from other
+# objects' measurements (bullets and explosions next to ships, trees...)
+AUX = {0x81: ("shot", 51, 11, "Tbl_Tir"),
+       0x82: ("explosion", 40, 11, "Tbl_Explo"),
+       0x86: ("ebullet", 107, 15, "Tbl_TirAnim")}
 
 
 def load_source_tables():
@@ -36,7 +43,7 @@ def load_source_tables():
     m = re.search(r"^Decalage_Y\s+dfb\s+([\d,\s]+)", src, re.M)
     decal = [int(v) for v in m.group(1).replace(" ", "").split(",") if v]
     frames = {}
-    for _, (_, _, n, label) in SCENERY.items():
+    for _, (_, _, n, label) in list(SCENERY.items()) + list(AUX.items()):
         block = src.split("\n" + label + "\n", 1)[1]
         rows = re.findall(r"^\s+da\s+([$\w]+),\s*([$\w]+),\s*([$\w]+)", block, re.M)[:n]
         conv = lambda v: int(v[1:], 16) if v.startswith("$") else int(v)
@@ -63,12 +70,35 @@ def expected_box(obj, shot, decal, frames, hauteur):
     if not (col >= -32 and col < 0x80):
         return None
     alt = obj["alt"] & 0xFF
-    altoff = (alt * scale) >> 5 if alt else 0     # scenery has no OF_FLY floor
+    ascale = max(scale, 12) if obj["nature"] in FLY else scale
+    altoff = (alt * ascale) >> 5 if alt else 0
     row = (shot["ligne"] + scale - hauteur[shape] - altoff) & 0xFF
     if row >= 200:
         return None
     return {"name": name, "shape": shape, "col": col, "row": row,
             "w": ncol, "h": nlgn, "hauteur": hauteur[shape]}
+
+
+def aux_box(obj, shot, decal, frames, hauteur):
+    """Approximate screen box of a bullet/explosion (exclusion only)."""
+    name, base, n, label = AUX[obj["nature"]]
+    depth = obj["depth"]
+    if obj["nature"] == 0x86:            # enemy bullet: rotation frames at depth 0
+        idx = 0 if depth == 0 else 5 + min(depth, 9)
+    else:
+        idx = min(depth, n - 1)
+    shape = base + idx
+    _, nlgn, ncol = frames[label][idx]
+    scale = decal[depth]
+    delta = s16((obj["hori"] - shot["cx"]) & 0xFFFF)
+    proj = min(abs(delta), 255) * scale // 16
+    col = (-proj if delta < 0 else proj) + 0x40 - (ncol >> 1)
+    alt = obj["alt"] & 0xFF
+    row = (shot["ligne"] + scale - hauteur[shape] - ((alt * scale) >> 5)) & 0xFF
+    if row >= 200:
+        return None
+    b = to_snap(col, row, max(ncol, 16), max(nlgn, 16))   # generous: rotations vary
+    return [b[0] - 8, b[1] - 8, b[2] + 8, b[3] + 8]
 
 
 def to_snap(col, row, wbytes, h):
@@ -167,7 +197,7 @@ def main():
     statics = {}
     for key in {(s["cx"], s["ligne"]) for s in shots}:
         group = [s for s in shots if (s["cx"], s["ligne"]) == key]
-        clean = [s for s in group if not any(o["nature"] in SCENERY for o in s["objs"])]
+        clean = [s for s in group if not any(o["nature"] in SCENERY and o["depth"] < 16 for o in s["objs"])]
         if clean:
             im = images[clean[0]["index"]]
             px = im.load()
@@ -181,7 +211,7 @@ def main():
             # same camera x, shifted vertically (mountains are drawn relative
             # to the horizon, Ligne_Damier); else the per-pixel majority.
             ref = next((s for s in shots if s["cx"] == key[0] and
-                        not any(o["nature"] in SCENERY for o in s["objs"])), None)
+                        not any(o["nature"] in SCENERY and o["depth"] < 16 for o in s["objs"])), None)
             if ref:
                 dy = key[1] - ref["ligne"]
                 px = images[ref["index"]].load()
@@ -200,11 +230,13 @@ def main():
         img = images[shot["index"]]
         static = statics[(shot["cx"], shot["ligne"])]
         harrier = to_snap(shot["hcol"], shot["hrow"], 16, 48)
-        objs = [o for o in shot["objs"] if o["nature"] in SCENERY]
+        objs = [o for o in shot["objs"] if o["nature"] in SCENERY and o["depth"] < 16]
         exp = [(o, expected_box(o, shot, decal, frames, hauteur)) for o in objs]
         placed = [(o, e, to_snap(e["col"], e["row"], e["w"], e["h"])) for o, e in exp if e]
         boxes = [b for _, _, b in placed]
-        bg = background(img, boxes + [harrier])
+        auxb = [b for b in (aux_box(o, shot, decal, frames, hauteur) for o in shot["objs"]
+                            if o["nature"] in AUX and o["depth"] < 16) if b]
+        bg = background(img, boxes + [harrier] + auxb)
         report.append(f"step {shot['step']} (snapshot {shot['index']:04d}): "
                       f"camera x={shot['cx']} horizon={shot['ligne']}")
 
@@ -212,7 +244,7 @@ def main():
         # (its leftmost pixel moves with the run animation, so require
         # containment plus a matching top row). Skipped when scenery overlaps.
         hwin = [harrier[0] - 16, harrier[1] - 8, harrier[2] + 16, harrier[3]]
-        unmodelled = [o for o in shot["objs"] if o["nature"] not in SCENERY]
+        unmodelled = [o for o in shot["objs"] if o["nature"] not in SCENERY and o["depth"] < 16]
         if any(overlap(b, hwin) for b in boxes):
             report.append("  harrier  (scenery overlaps it: not checked)")
         elif unmodelled:
@@ -244,7 +276,7 @@ def main():
             # Everything else that could own pixels here: other objects (drawn
             # before = underneath, after = on top; either way ambiguous) and
             # the Harrier, which is always drawn last.
-            others = [b for oo, _, b in placed if oo is not o] + [harrier]
+            others = [b for oo, _, b in placed if oo is not o] + [harrier] + auxb
             visible = visible_fraction(cb, others)
             exp_txt = f"expected col={e['col']} row={e['row']} {e['w']*2}x{e['h']}px"
             d.rectangle([cb[0], cb[1], cb[2] - 1, cb[3] - 1], outline=(255, 0, 0))

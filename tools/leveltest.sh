@@ -82,6 +82,11 @@ if grep -q '"check_events": *true' "$LEVEL"; then
     python3 tools/check_events.py "$LEVEL" build/LT.LVL "$OUT/levelprobe.jsonl" \
         "$OUT/snap/apple2gs" || status=1
 fi
+if grep -q '"check_waves": *true' "$LEVEL"; then
+    echo
+    echo "== Waves =="
+    python3 tools/check_waves.py build/LT.LVL "$OUT/levelprobe.jsonl" || status=1
+fi
 if grep -q '"check_ambient": *true' "$LEVEL"; then
     echo
     echo "== Ambient =="

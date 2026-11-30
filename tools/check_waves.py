@@ -1,0 +1,147 @@
+#!/usr/bin/env python3
+"""Check wave enemies against their compiled paths, frame by frame.
+
+Usage: python3 tools/check_waves.py level.LVL probe.jsonl
+
+Needs a trace ("probe_trace": true). For each WAVE in the compiled level:
+  - members appear one by one, exactly `interval` frames apart
+  - every frame, each member's x (relative to the camera), altitude and Z
+    equal the path sample for its frame, with the member's x offset and
+    mirroring applied
+  - a member without a loop disappears after the path's last frame
+  - every enemy bullet spawns in a frame where a member is on a fire frame
+Exit status 1 on any mismatch.
+"""
+import json
+import struct
+import sys
+
+ENEMY_SLOTS = range(8, 16)
+EBULLET_SLOTS = range(20, 24)
+EBULLET = 0x86
+
+
+def s16(v):
+    return v - 0x10000 if v & 0x8000 else v
+
+
+def load(lvl):
+    data = open(lvl, "rb").read()
+    first, ptab = struct.unpack_from("<HH", data, 8)
+    paths = []
+    if ptab:
+        for i in range(struct.unpack_from("<H", data, ptab)[0]):
+            po = struct.unpack_from("<H", data, ptab + 2 + 2 * i)[0]
+            n, loop = struct.unpack_from("<HH", data, po)
+            frames = [struct.unpack_from("<bBBB", data, po + 4 + 4 * f) for f in range(n)]
+            paths.append({"n": n, "loop": loop, "frames": frames})
+    waves, p = [], first
+    while p < len(data):
+        dist, op, ln = struct.unpack_from("<HBB", data, p)
+        if op == 6:
+            t, path, count, interval, dx, flags, x = struct.unpack_from("<BBBBbBh", data, p + 4)
+            waves.append(dict(dist=dist, type=t, path=path, count=count,
+                              interval=interval, dx=dx, flags=flags, x=x))
+        p += ln
+    return paths, waves
+
+
+def main():
+    lvl, log = sys.argv[1:3]
+    paths, waves = load(lvl)
+    frames = [json.loads(l) for l in open(log) if '"type":"frame"' in l]
+    if not frames:
+        sys.exit("no frame trace in the log (set \"probe_trace\": true)")
+    fails = []
+
+    # Instances: a slot's visible run of consecutive frames
+    inst, open_ = [], {}
+    for f in frames:
+        vis = {o["slot"]: o for o in f["objs"]
+               if o["slot"] in ENEMY_SLOTS and o["depth"] < 16}
+        for slot in list(open_):
+            if slot not in vis or vis[slot]["nature"] != open_[slot]["nature"]:
+                inst.append(open_.pop(slot))
+        for slot, o in vis.items():
+            if slot not in open_:
+                open_[slot] = {"slot": slot, "nature": o["nature"], "start": f["n"],
+                               "samples": []}
+            open_[slot]["samples"].append((f, o))
+    inst += open_.values()
+    inst.sort(key=lambda i: i["start"])
+    ended_in_trace = {id(i) for i in inst if i not in open_.values()}
+
+    print(f"{len(frames)} frames traced; {len(inst)} enemy appearance(s); "
+          f"{len(waves)} wave(s) in the level")
+    k = 0
+    for w in waves:
+        path = paths[w["path"]]
+        members = inst[k:k + w["count"]]
+        k += w["count"]
+        print(f"wave @ dist {w['dist']}: {w['count']} x nature {w['type']:#x}, path {w['path']} "
+              f"({path['n']} frames), interval {w['interval']}, x {w['x']}{w['dx']:+d}/member")
+        if len(members) < w["count"]:
+            fails.append(f"  only {len(members)} of {w['count']} members appeared")
+        for i, m in enumerate(members):
+            gap = "" if i == 0 else f", {m['start'] - members[i - 1]['start']} frames after previous"
+            mirror = bool(w["flags"] & 1) or (bool(w["flags"] & 2) and i % 2 == 1)
+            bad = 0
+            for kf, (f, o) in enumerate(m["samples"]):
+                idx = kf
+                if idx >= path["n"]:
+                    if path["loop"] == 0xFFFF:
+                        bad += 1
+                        fails.append(f"  member {i}: still visible after its last path frame")
+                        break
+                    idx = path["loop"] + (idx - path["n"]) % (path["n"] - path["loop"])
+                sx, salt, sz, _ = path["frames"][idx]
+                want_x = (-sx if mirror else sx) + w["x"] + i * w["dx"]
+                got_x = s16((o["hori"] - f["cx"]) & 0xFFFF)
+                if (got_x, o["alt"], o["z"], o["depth"]) != (want_x, salt, sz, sz >> 4):
+                    bad += 1
+                    if bad <= 3:
+                        fails.append(f"  member {i} path frame {kf}: x/alt/z/depth "
+                                     f"{(got_x, o['alt'], o['z'], o['depth'])}, path says "
+                                     f"{(want_x, salt, sz, sz >> 4)}")
+            if i and m["start"] - members[i - 1]["start"] != w["interval"]:
+                fails.append(f"  member {i} started {m['start'] - members[i - 1]['start']} "
+                             f"frames after member {i - 1}, interval is {w['interval']}")
+            if path["loop"] == 0xFFFF and id(m) in ended_in_trace and len(m["samples"]) != path["n"]:
+                fails.append(f"  member {i} visible for {len(m['samples'])} frames, "
+                             f"path has {path['n']}")
+            print(f"  member {i}: slot {m['slot']}, frame {m['start']}{gap}, "
+                  f"{len(m['samples'])} frames on path{', mirrored' if mirror else ''}, "
+                  f"{'all samples match' if not bad else f'{bad} mismatch(es)'}")
+
+    # Enemy bullets: each must start on a frame where a member is at a fire frame
+    fire_frames = {(w["path"], f) for w in waves
+                   for f in range(paths[w["path"]]["n"]) if paths[w["path"]]["frames"][f][3] & 1}
+    shooters = {}
+    for m in inst:
+        for kf, (f, o) in enumerate(m["samples"]):
+            for w in waves:
+                if (w["path"], kf) in fire_frames:
+                    shooters.setdefault(f["n"], []).append(m["slot"])
+    prev, spawned = set(), []
+    for f in frames:
+        now = {o["slot"] for o in f["objs"] if o["slot"] in EBULLET_SLOTS
+               and o["nature"] == EBULLET and o["depth"] < 16}
+        for slot in now - prev:
+            spawned.append(f["n"])
+            if f["n"] not in shooters:
+                fails.append(f"  enemy bullet appeared in frame {f['n']} (slot {slot}) "
+                             f"with no enemy on a fire frame")
+        prev = now
+    want = sum(1 for n in shooters for _ in shooters[n])
+    print(f"enemy bullets: {len(spawned)} spawned at frames {spawned}; "
+          f"{want} fire frame(s) reached (4 bullet slots max)")
+    if want and not spawned:
+        fails.append("  fire frames were reached but no enemy bullet appeared")
+    for msg in fails[:30]:
+        print(msg)
+    print(f"{len(fails)} failure(s)")
+    sys.exit(1 if fails else 0)
+
+
+if __name__ == "__main__":
+    main()

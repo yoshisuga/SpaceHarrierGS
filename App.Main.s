@@ -1767,6 +1767,8 @@ LOP_AMBIENT equ  2
 LOP_PLACE   equ  3
 LOP_THEME   equ  4
 LOP_LOOP    equ  5
+LOP_WAVE    equ  6
+RESERVED_DEPTH equ $FFFE       ; enemy slot reserved by a wave, not yet visible
 SPEED_MIN   equ  1
 SPEED_MAX   equ  48            ; ground step = speed/2 must stay < 30
 DEFAULT_SPEED equ 16           ; Z units/frame = 1 depth step per frame
@@ -1799,6 +1801,8 @@ InitObjects
 :clrPath    sta    PathPtr,x
             sta    PathFrame,x
             sta    LingerTimer,x
+            sta    EnPath,x
+            sta    EnDelay,x
             inx
             inx
             cpx    #NUM_ENEMY_SLOTS*2
@@ -1887,8 +1891,21 @@ Shape_Action
             ; on X left over from the scenery loop; the calls above clobber X.)
             ldx    #ENEMY_START*OBJ_SIZE
 
-            ; --- Enemy slots (8-11): move active enemies every frame ---
-:enLoop     lda    ObjArray+S_Profondeur,x
+            ; --- Enemy slots (8-15): move active enemies every frame ---
+            ; Wave enemies (EnPath set) follow level paths; others below.
+:enLoop     txa
+            sec
+            sbc    #ENEMY_START*OBJ_SIZE
+            lsr
+            lsr                     ; word index into the En* arrays
+            tay
+            lda    EnPath,y
+            beq    :enOld
+            stx    _Exploreur
+            jsr    WaveEnemy
+            ldx    _Exploreur
+            brl    :enNext
+:enOld      lda    ObjArray+S_Profondeur,x
             BMIL   :enNext         ; inactive → skip
             lda    ObjArray+S_Nature,x
             and    #$00FF          ; mask off speed in high byte
@@ -2453,6 +2470,7 @@ CheckCollisions
             lda    #0
             sta    PathPtr,x
             sta    PathFrame,x
+            sta    EnPath,x         ; wave enemy: stop following its path
 :colNoPath
             lda    #8
             sta    HitFlashTimer
@@ -2702,7 +2720,11 @@ RunLevel
             beq    :rlPlace
             cmp    #LOP_THEME
             beq    :rlTheme
+            cmp    #LOP_WAVE
+            beq    :rlWave
             bra    :rlSkip          ; unknown opcode: skip it by length
+:rlWave     jsr    LevelWave
+            bra    :rlSkip
 :rlSpeed    ldal   LEVEL_BASE+4,x
             jsr    SetSpeed
             bra    :rlSkip
@@ -2935,6 +2957,233 @@ SpawnScenery
 :spSetF     sta    SlotIndestr
             clc
             rts
+
+;
+; ---------------------------------------------------------------------
+; Waves and paths (docs/level-format.md, "Enemy paths and waves")
+; Path data lives in the level file: frame count (word), loop frame
+; (word, $FFFF = none), then 4 bytes per frame: x (signed), alt, z, flags.
+; Per enemy slot (word index = (ObjArray offset - ENEMY_START*8) / 4):
+;   EnPath   path offset in the level file (0 = not a wave enemy)
+;   EnFrame  next path frame;  EnDelay frames before it appears
+;   EnXOfs   member x offset;  EnMirror 1 = flip x
+; ---------------------------------------------------------------------
+
+; LevelWave — WAVE event (X = event offset): reserve enemy slots and
+; stagger the members. type +4, path +5, count +6, interval +7, dx +8,
+; flags +9, x +10.
+LevelWave
+            rep    #$30
+            stx    _wvEvt
+            ldal   LEVEL_BASE+10    ; path table offset
+            BEQL   :lwRts           ; no paths in this level
+            tay
+            lda    _wvEvt
+            tax
+            ldal   LEVEL_BASE+5,x   ; path index
+            and    #$00FF
+            sta    _wvTmp
+            tyx
+            ldal   LEVEL_BASE,x     ; path count
+            cmp    _wvTmp
+            BEQL   :lwRts           ; index out of range
+            BCCL   :lwRts
+            lda    _wvTmp
+            asl
+            clc
+            adc    #2
+            sta    _wvTmp
+            tya
+            clc
+            adc    _wvTmp
+            tax
+            ldal   LEVEL_BASE,x     ; this path's offset
+            sta    _wvPath
+            ldx    _wvEvt
+            ldal   LEVEL_BASE+4,x
+            and    #$00FF
+            sta    _wvType
+            ldal   LEVEL_BASE+6,x
+            and    #$00FF
+            sta    _wvCount
+            ldal   LEVEL_BASE+7,x
+            and    #$00FF
+            sta    _wvInterval
+            ldal   LEVEL_BASE+8,x   ; dx (signed byte)
+            and    #$00FF
+            cmp    #$80
+            bcc    :lwDxOk
+            ora    #$FF00
+:lwDxOk     sta    _wvDx
+            ldal   LEVEL_BASE+9,x
+            and    #$00FF
+            sta    _wvFlags
+            ldal   LEVEL_BASE+10,x  ; x (signed word)
+            sta    _wvX
+            lda    #1
+            sta    _wvDelay         ; first member appears next frame
+            stz    _wvMember
+:lwMember   ; find a free enemy slot (inactive and not reserved)
+            ldx    #ENEMY_START*OBJ_SIZE
+:lwFind     lda    ObjArray+S_Profondeur,x
+            cmp    #$FFFF
+            bne    :lwBusy
+            txa
+            sec
+            sbc    #ENEMY_START*OBJ_SIZE
+            lsr
+            lsr
+            tay
+            lda    EnPath,y
+            beq    :lwGot
+:lwBusy     txa
+            clc
+            adc    #OBJ_SIZE
+            tax
+            cpx    #BULLET_START*OBJ_SIZE
+            bcc    :lwFind
+:lwRts      rts                     ; no free slot: remaining members dropped
+:lwGot      lda    _wvType
+            sta    ObjArray+S_Nature,x
+            lda    #RESERVED_DEPTH  ; hidden until its start frame
+            sta    ObjArray+S_Profondeur,x
+            stz    ObjArray+S_Altitude,x
+            lda    Coordonnee_X
+            sta    ObjArray+S_Coor_Hori,x
+            lda    _wvPath
+            sta    EnPath,y
+            lda    #0
+            sta    EnFrame,y
+            lda    _wvDelay
+            sta    EnDelay,y
+            lda    _wvX
+            sta    EnXOfs,y
+            ; mirror: all members (bit 0), or odd members (bit 1)
+            lda    _wvFlags
+            and    #$0001
+            bne    :lwMir
+            lda    _wvFlags
+            and    #$0002
+            beq    :lwMir           ; A = 0: not mirrored
+            lda    _wvMember
+            and    #$0001
+:lwMir      sta    EnMirror,y
+            ; next member
+            lda    _wvDelay
+            clc
+            adc    _wvInterval
+            sta    _wvDelay
+            lda    _wvX
+            clc
+            adc    _wvDx
+            sta    _wvX
+            inc    _wvMember
+            lda    _wvMember
+            cmp    _wvCount
+            BCCL   :lwMember
+            rts
+
+; WaveEnemy — move one wave enemy along its path. Y = En* word index,
+; _Exploreur = ObjArray offset. Called once per frame from Shape_Action.
+WaveEnemy
+            rep    #$30
+            sty    _wvIdx
+            lda    EnDelay,y
+            beq    :weRun
+            dec
+            sta    EnDelay,y
+            beq    :weRun           ; appears this frame
+            rts
+:weRun      lda    EnPath,y
+            sta    _wvPath
+            tax
+            lda    EnFrame,y
+            sta    _wvFrame
+            ldal   LEVEL_BASE,x     ; path frame count
+            sta    _wvTmp
+            lda    _wvFrame
+            cmp    _wvTmp
+            bcc    :weSample
+            ; path finished: free the slot
+            ldx    _Exploreur
+            lda    #$FFFF
+            sta    ObjArray+S_Profondeur,x
+            lda    #0
+            sta    EnPath,y
+            rts
+:weSample   asl
+            asl                     ; frame * 4
+            clc
+            adc    #4               ; skip frame count + loop words
+            adc    _wvPath
+            tax                     ; X = this frame's sample
+            ldal   LEVEL_BASE+3,x   ; flags
+            and    #$00FF
+            sta    _wvFire
+            ldal   LEVEL_BASE+1,x   ; alt
+            and    #$00FF
+            sta    _wvAlt
+            ldal   LEVEL_BASE+2,x   ; z
+            and    #$00FF
+            sta    _wvZ
+            ldal   LEVEL_BASE,x     ; x (signed byte)
+            and    #$00FF
+            cmp    #$80
+            bcc    :weXPos
+            ora    #$FF00
+:weXPos     ldy    _wvIdx
+            ldx    EnMirror,y
+            beq    :weNoMir
+            eor    #$FFFF
+            inc
+:weNoMir    clc
+            adc    EnXOfs,y
+            clc
+            adc    Coordonnee_X     ; camera-relative, like scenery
+            ldx    _Exploreur
+            sta    ObjArray+S_Coor_Hori,x
+            lda    _wvAlt
+            sta    ObjArray+S_Altitude,x
+            lda    _wvZ
+            sta    ObjZ,x
+            lsr
+            lsr
+            lsr
+            lsr
+            sta    ObjArray+S_Profondeur,x
+            ; advance (loop or run off the end)
+            lda    _wvFrame
+            inc
+            cmp    _wvTmp           ; past the last frame?
+            bcc    :weStore
+            ldx    _wvPath
+            ldal   LEVEL_BASE+2,x   ; loop frame
+            cmp    #$FFFF
+            bne    :weStore         ; looping path: continue from there
+            lda    _wvTmp           ; no loop: freed on the next frame
+:weStore    sta    EnFrame,y
+            lda    _wvFire
+            and    #$0001
+            beq    :weRts
+            jsr    SpawnEnemyBullet ; aimed at the Harrier (uses _Exploreur)
+:weRts      rts
+
+_wvEvt      ds     2
+_wvTmp      ds     2
+_wvPath     ds     2
+_wvType     ds     2
+_wvCount    ds     2
+_wvInterval ds     2
+_wvDx       ds     2
+_wvFlags    ds     2
+_wvX        ds     2
+_wvDelay    ds     2
+_wvMember   ds     2
+_wvIdx      ds     2
+_wvFrame    ds     2
+_wvAlt      ds     2
+_wvZ        ds     2
+_wvFire     ds     2
 
 ; NatToIdx2 — A = nature code → A = type index * 2 (ShapeInfo/ObjFlags order)
 ;   natures 0-2 → index 0-2;  $81+ → index 3+
@@ -3693,9 +3942,11 @@ SpawnEnemyBullet
             sta    EBulletScrX,y     ; store screen position
 
             ; screenDX = (playerScrX - enemyScrX) / totalFrames
-            ; playerScrX = HarrierCol - $40
+            ; playerScrX = HarrierCol + 8 - $40 (sprites are centred on x)
             sta    _sebDX           ; save enemyScrX (signed)
             lda    HarrierCol
+            clc
+            adc    #8               ; Harrier centre
             sec
             sbc    #$40              ; player screen offset from center
             sec
@@ -4246,7 +4497,20 @@ Print_Shape
             ; speeds can't skip past depth 0); enemies (no Z yet): depth 0-1
             ldx    _Exploreur
             cpx    #SCENERY_END*OBJ_SIZE
-            bcs    :plhEnDepth
+            bcc    :plhZ            ; scenery: Z rule
+            cpx    #BULLET_START*OBJ_SIZE
+            bcs    :plhEnDepth      ; bullets: depth rule
+            txa                     ; enemy slot: wave enemies have Z
+            sec
+            sbc    #ENEMY_START*OBJ_SIZE
+            lsr
+            lsr
+            tay
+            lda    EnPath,y
+            beq    :plhEnDepth
+            lda    #16              ; path enemies: Z < 16
+            bra    :plhWin
+:plhZ
             lda    ScrollSpeed
             cmp    #16
             bcs    :plhWin
@@ -5930,6 +6194,12 @@ NUM_ENEMY_SLOTS equ 8
 PathPtr     ds     NUM_ENEMY_SLOTS*2   ; path table address (0=legacy mode)
 PathFrame   ds     NUM_ENEMY_SLOTS*2   ; current frame within path
 LingerTimer ds     NUM_ENEMY_SLOTS*2   ; frames remaining at depth 0 (0=not lingering)
+; Wave enemies (level paths): see LevelWave / WaveEnemy
+EnPath      ds     NUM_ENEMY_SLOTS*2   ; path offset in the level file (0 = none)
+EnFrame     ds     NUM_ENEMY_SLOTS*2   ; next path frame
+EnDelay     ds     NUM_ENEMY_SLOTS*2   ; frames before it appears
+EnXOfs      ds     NUM_ENEMY_SLOTS*2   ; member x offset
+EnMirror    ds     NUM_ENEMY_SLOTS*2   ; 1 = path flipped left/right
 
 ; Boss position history ring buffer — segments trail the head
 BOSS_HIST_SIZE equ 64                   ; frames of history (must be power of 2)

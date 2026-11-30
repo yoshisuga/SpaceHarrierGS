@@ -1,0 +1,24 @@
+{
+  "name": "Wave test: 5 ships one by one, rise from low and near, then fly away",
+  "theme": 0,
+  "speed": 16,
+  "probe_steps": [1, 12, 18, 24, 30, 36, 48, 60],
+  "probe_trace": true,
+  "probe_frames": 110,
+  "probe_invincible": true,
+  "check_waves": true,
+  "paths": {
+    "rise_and_away": {
+      "keys": [ { "t": 0,  "x": 0,  "alt": 0,   "depth": 3 },
+                { "t": 18, "x": 0,  "alt": 150, "depth": 3 },
+                { "t": 40, "x": 10, "alt": 110, "depth": 14 } ],
+      "fire": [20],
+      "loop": null
+    }
+  },
+  "events": [
+    { "dist": 5, "op": "wave", "type": "ship", "path": "rise_and_away",
+      "count": 5, "interval": 6, "x": -24, "dx": 12 },
+    { "dist": 400, "op": "end" }
+  ]
+}

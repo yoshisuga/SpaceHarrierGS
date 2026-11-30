@@ -92,6 +92,47 @@ Events are sorted by `dist` when compiled. Several events can share a `dist`.
 | `loop` | none | Restarts the event list at distance 0 (endless test levels). |
 | `end` | none | Stops event processing. Ambient spawning carries on. |
 
+## Enemy paths and waves
+
+Enemies follow **paths**: routes over time (game frames, not distance),
+defined once at the top level of the JSON and used by `wave` events.
+
+```json
+"paths": {
+  "rise_and_away": {
+    "keys": [ { "t": 0,  "x": 0,  "alt": 0,   "depth": 3 },
+              { "t": 18, "x": 0,  "alt": 150, "depth": 3 },
+              { "t": 40, "x": 10, "alt": 110, "depth": 14 } ],
+    "fire": [20],
+    "loop": null
+  }
+},
+"events": [
+  { "dist": 5, "op": "wave", "type": "ship", "path": "rise_and_away",
+    "count": 5, "interval": 6, "x": -24, "dx": 12 }
+]
+```
+
+- **Keys** are linearly interpolated at every frame from `t: 0` to the
+  last key. `x` is relative to the camera (like scenery) plus the member's
+  offset, from -128 to 127. `alt` is 0-255. `depth` is 0 (at the player)
+  to 15 (the horizon) and can be fractional (`z = depth * 16`).
+- **`fire`** lists the path frames on which the enemy fires one bullet
+  aimed at the Harrier (the existing enemy-bullet system; at most 4 in
+  flight).
+- **`loop`** is the frame to jump back to after the last one, or `null`
+  to remove the enemy when the path ends.
+
+**`wave`** spawns `count` enemies (1-8, as many as there are free enemy
+slots) of `type` on `path`. Member *i* starts `i * interval` frames after
+the first, at x offset `x + i * dx`. `"mirror": true` flips the path left
+to right for every member; `"alternate": true` flips every other member.
+Enemy types: `ship`.
+
+A shot enemy explodes and leaves its path. A path enemy hits the player by
+the same rule as scenery: Z below 16 and its sprite overlapping the Harrier
+hitbox.
+
 ## Collisions
 
 The player is hit by an `OF_SOLID` object when both are true in the same
@@ -129,8 +170,9 @@ sidebar), max 32 KB.
 | 4 | 1 | Format version (1) |
 | 5 | 1 | Theme (0-4, `$FF` = keep current) |
 | 6 | 2 | Initial speed (Z units per frame) |
-| 8 | 2 | Offset of first event (16) |
-| 10 | 6 | Reserved (0) |
+| 8 | 2 | Offset of first event |
+| 10 | 2 | Offset of the path table (0 = no paths) |
+| 12 | 4 | Reserved (0) |
 
 **Events**: `dist` (word, steps), `op` (byte), `len` (byte, total event
 length including these 4 bytes), then parameters. The engine skips an opcode
@@ -144,6 +186,12 @@ it doesn't know by using `len`, so new opcodes don't break older engines.
 | PLACE | $03 | 10 | type, flags (bit0 = indestructible), x (signed word), alt, pad |
 | THEME | $04 | 6 | theme, pad |
 | LOOP | $05 | 4 | none |
+| WAVE | $06 | 12 | type, path index, count, interval, dx (signed), flags (bit0 mirror, bit1 alternate), x (signed word) |
+
+**Path table** (at the header's offset): count (word), then one word per
+path giving the path's offset in the file. **Path**: frame count (word),
+loop frame (word, `$FFFF` = none), then 4 bytes per frame: x (signed),
+alt, z, flags (bit 0 = fire this frame).
 
 `cumWeight` is the running total of the mix weights, scaled so the last
 entry is 256 (stored as 0 in the byte, meaning 256). The engine draws

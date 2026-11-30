@@ -17,7 +17,7 @@ VERSION = 1
 HEADER_SIZE = 16
 MAX_SIZE = 0x8000          # LEVEL_BASE $438000 .. $43FFFF
 
-OP_END, OP_SPEED, OP_AMBIENT, OP_PLACE, OP_THEME, OP_LOOP = range(6)
+OP_END, OP_SPEED, OP_AMBIENT, OP_PLACE, OP_THEME, OP_LOOP, OP_WAVE = range(7)
 
 # Object types available to levels: name -> (nature code, depth sizes).
 # Keep in sync with ShapeInfo / ObjFlags in App.Main.s.
@@ -26,6 +26,12 @@ TYPES = {
     "rock": (1, 8),
     "bush": (2, 14),
 }
+
+# Enemy types available to waves: name -> nature code
+ENEMIES = {
+    "ship": 0x83,
+}
+MAX_WAVE = 8
 
 NUM_THEMES = 5
 SPEED_MIN, SPEED_MAX = 1, 48
@@ -52,6 +58,43 @@ def speed_val(v, where):
     if not SPEED_MIN <= v <= SPEED_MAX:
         raise LevelError(f"{where}: speed must be {SPEED_MIN}-{SPEED_MAX}, got {v}")
     return v
+
+
+PATH_INDEX = {}
+
+
+def compile_path(name, p):
+    """Sample a keyframe path at every frame -> (frames bytes, n, loop)."""
+    keys = sorted(p.get("keys", []), key=lambda k: k["t"])
+    if not keys or keys[0]["t"] != 0:
+        raise LevelError(f"path {name}: keys must start at t=0")
+    last = keys[-1]["t"]
+    fire = set(p.get("fire", []))
+    for f in fire:
+        if not 0 <= f <= last:
+            raise LevelError(f"path {name}: fire frame {f} outside 0..{last}")
+    out = bytearray()
+    for t in range(last + 1):
+        for a, b in zip(keys, keys[1:]):
+            if a["t"] <= t <= b["t"]:
+                u = 0 if b["t"] == a["t"] else (t - a["t"]) / (b["t"] - a["t"])
+                lerp = lambda f, d=0: a.get(f, d) + (b.get(f, d) - a.get(f, d)) * u
+                break
+        else:
+            lerp = lambda f, d=0: keys[0].get(f, d)
+        x = round(lerp("x"))
+        alt = round(lerp("alt"))
+        z = round(lerp("depth") * 16)
+        if not -128 <= x <= 127:
+            raise LevelError(f"path {name} frame {t}: x {x} outside -128..127")
+        if not 0 <= alt <= 255:
+            raise LevelError(f"path {name} frame {t}: alt {alt} outside 0..255")
+        z = min(max(z, 0), 255)
+        out += struct.pack("<bBBB", x, alt, z, 1 if t in fire else 0)
+    loop = p.get("loop")
+    if loop is not None and not 0 <= loop <= last:
+        raise LevelError(f"path {name}: loop frame outside 0..{last}")
+    return struct.pack("<HH", last + 1, 0xFFFF if loop is None else loop) + out
 
 
 def encode_event(ev, idx):
@@ -102,6 +145,24 @@ def encode_event(ev, idx):
                 raise LevelError(f"{where}: alt max < alt min")
             out += bytes([code, min(cw, 255), amin, amax])
         return OP_AMBIENT, bytes(out)
+    if op == "wave":
+        etype = ev.get("type")
+        if etype not in ENEMIES:
+            raise LevelError(f"{where}: unknown enemy type '{etype}' (known: {', '.join(ENEMIES)})")
+        path = ev.get("path")
+        if path not in PATH_INDEX:
+            raise LevelError(f"{where}: unknown path '{path}'")
+        count = ev.get("count", 1)
+        if not 1 <= count <= MAX_WAVE:
+            raise LevelError(f"{where}: count must be 1-{MAX_WAVE}")
+        interval = u8(ev.get("interval", 8), f"{where}: interval")
+        dx = ev.get("dx", 0)
+        x = ev.get("x", 0)
+        if not -128 <= dx <= 127 or not -32768 <= x <= 32767:
+            raise LevelError(f"{where}: dx/x out of range")
+        flags = (1 if ev.get("mirror") else 0) | (2 if ev.get("alternate") else 0)
+        return OP_WAVE, struct.pack("<BBBBbBh", ENEMIES[etype], PATH_INDEX[path],
+                                    count, interval, dx, flags, x)
     raise LevelError(f"{where}: unknown op '{op}'")
 
 
@@ -111,6 +172,8 @@ def compile_level(src):
         raise LevelError(f"header: theme must be 0-{NUM_THEMES - 1}")
     speed = speed_val(src.get("speed", 16), "header")
     events = src.get("events", [])
+    PATH_INDEX.clear()
+    PATH_INDEX.update({name: i for i, name in enumerate(src.get("paths", {}))})
     # Stable sort keeps authoring order for events at the same distance
     order = sorted(range(len(events)), key=lambda i: events[i].get("dist", 0))
     body = bytearray()
@@ -125,8 +188,24 @@ def compile_level(src):
     if not events or events[order[-1]].get("op") not in ("end", "loop"):
         last = events[order[-1]].get("dist", 0) if events else 0
         body += struct.pack("<HBB", last, OP_END, 4)
-    header = MAGIC + struct.pack("<BBHH6x", VERSION, theme, speed, HEADER_SIZE)
-    data = header + body
+    # Paths: table (count + offsets) then path data, before the events
+    blobs = [compile_path(name, p) for name, p in src.get("paths", {}).items()]
+    ptab = bytearray()
+    pdata = bytearray()
+    if blobs:
+        ptab_off = HEADER_SIZE
+        first_path = ptab_off + 2 + 2 * len(blobs)
+        ptab += struct.pack("<H", len(blobs))
+        off = first_path
+        for b in blobs:
+            ptab += struct.pack("<H", off)
+            pdata += b
+            off += len(b)
+    else:
+        ptab_off = 0
+    first_event = HEADER_SIZE + len(ptab) + len(pdata)
+    header = MAGIC + struct.pack("<BBHHH4x", VERSION, theme, speed, first_event, ptab_off)
+    data = header + ptab + pdata + body
     if len(data) > MAX_SIZE:
         raise LevelError(f"level is {len(data)} bytes, max {MAX_SIZE}")
     return bytes(data)
@@ -134,9 +213,18 @@ def compile_level(src):
 
 def dump(data):
     names = {OP_END: "END", OP_SPEED: "SPEED", OP_AMBIENT: "AMBIENT",
-             OP_PLACE: "PLACE", OP_THEME: "THEME", OP_LOOP: "LOOP"}
-    ver, theme, speed, first = struct.unpack_from("<BBHH", data, 4)
-    print(f"header: v{ver} theme={theme} speed={speed} first=${first:04X} size={len(data)}")
+             OP_PLACE: "PLACE", OP_THEME: "THEME", OP_LOOP: "LOOP", OP_WAVE: "WAVE"}
+    ver, theme, speed, first, ptab = struct.unpack_from("<BBHHH", data, 4)
+    print(f"header: v{ver} theme={theme} speed={speed} first=${first:04X} "
+          f"paths=${ptab:04X} size={len(data)}")
+    if ptab:
+        n = struct.unpack_from("<H", data, ptab)[0]
+        for i in range(n):
+            po = struct.unpack_from("<H", data, ptab + 2 + 2 * i)[0]
+            frames, loop = struct.unpack_from("<HH", data, po)
+            fires = [f for f in range(frames) if data[po + 4 + 4 * f + 3] & 1]
+            print(f"  path {i} at ${po:04X}: {frames} frames, loop "
+                  f"{'none' if loop == 0xFFFF else loop}, fire at {fires}")
     p = first
     while p < len(data):
         dist, op, ln = struct.unpack_from("<HBB", data, p)
