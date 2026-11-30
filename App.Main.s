@@ -44,7 +44,7 @@ ROUT2           equ  $4B0000
 Chiffre_Rout    equ  $4C0000
 ROUT3           equ  $4F0000     ; dragon Face + Der
 ROUT4           equ  $500000     ; dragon Mid + Back
-ROUT5           equ  $4E0000     ; fireball (enemy bullets)
+ROUT5           equ  $4E0000     ; enemy bullet sprites
 
 ; === FTA game constants ===
 Box_Lgn         equ  $1C
@@ -71,7 +71,7 @@ Mid_Shape       equ  $429004
 Back_Shape      equ  $42B004
 Robot_Shape     equ  $42C004
 TirAnim_Shape   equ  $42E004
-Fire_Shape      equ  $432004     ; PIC/FIREBALL.SHP (tools/make_fireball.py)
+Fire_Shape      equ  $432004     ; PIC/EBULLET.SHP (tools/make_ebullet.py)
 Sidebar_Data    equ  $430000
 
 ; === Shape counts ===
@@ -4400,20 +4400,16 @@ Print_Shape
             ;                 depth 1-9 → 1 frame each (6-14)
             lda    _siDepth
             bne    :psEBScale
-            ; depth 0: ping-pong rotation (0,1,2,3,4,5,4,3,2,1)
-            stx    _siTemp          ; save obj slot
-            lda    AnimClock 
+            ; depth 0: spin through the 6 frames in a loop (0,1,2,3,4,5,0..)
+            ; (was ping-pong 0..5..1, which rocked instead of spinning)
+            lda    AnimClock
             and    #$00FF
-:psEBMod    cmp    #10
+:psEBMod    cmp    #6
             bcc    :psEBModOk
             sec
-            sbc    #10
+            sbc    #6
             bra    :psEBMod
-:psEBModOk  tax
-            lda    EBPingPong,x
-            and    #$00FF
-            ldx    _siTemp          ; restore obj slot
-            clc
+:psEBModOk  clc
             adc    _siBase
             sta    _Nbr_Shape
             brl    :psProject
@@ -5891,7 +5887,7 @@ Tbl_Back
             da     3280,5,4       ; [15] 8x5
 
 
-; Fireball (enemy bullets): tools/make_fireball.py, original art
+; Enemy bullet sprites: tools/make_ebullet.py (original art; spinning pill)
 Tbl_Fire
             da     0,32,20       ; anim 0 (depth 0): 40x32
             da     640,32,20     ; anim 1 (depth 0): 40x32
@@ -6010,7 +6006,7 @@ AssetTbl
             adrl   _pTIRANIM
             adrl   $430000         ; SIDEBAR
             adrl   _pSIDEBAR
-            adrl   $432000         ; PIC/FIREBALL.SHP (enemy bullets)
+            adrl   $432000         ; PIC/EBULLET.SHP (enemy bullets)
             adrl   _pFIRE
             adrl   LEVEL_BASE      ; LEVELS/L1.LVL (optional; see InitLevel)
             adrl   _pLEVEL
@@ -6062,8 +6058,8 @@ _pTIRANIM   da    15
             asc   'PIC/TIRANIM.SHP'
 _pSIDEBAR   da    7
             asc   'SIDEBAR'
-_pFIRE      da    16
-            asc   'PIC/FIREBALL.SHP'
+_pFIRE      da    15
+            asc   'PIC/EBULLET.SHP'
 _pLEVEL     da    13
             asc   'LEVELS/L1.LVL'
 
