@@ -2,6 +2,7 @@
   "name": "Collision test: player vs scenery (hit and miss cases)",
   "theme": 0,
   "speed": 16,
+  "probe_steps": [1, 45, 70, 87, 143, 165, 200],
   "probe_harrier": [
     { "step": 0,   "col": 60, "row": 140 },
     { "step": 100, "col": 60, "row": 40 },

@@ -2,6 +2,7 @@
   "name": "Placement test: 4 trees side by side (8 apart), centred, no ambient",
   "theme": 0,
   "speed": 16,
+  "probe_steps": [1, 3, 5, 7, 9, 11, 13, 15, 17],
   "events": [
     {
       "dist": 2,

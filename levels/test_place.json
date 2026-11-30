@@ -2,6 +2,7 @@
   "name": "Placement test: fixed objects at known positions, no ambient",
   "theme": 0,
   "speed": 16,
+  "probe_steps": [1, 4, 8, 12, 16, 24, 27, 30, 44, 48, 52, 56],
   "events": [
     { "dist": 2,  "op": "place", "type": "tree", "x": -40 },
     { "dist": 2,  "op": "place", "type": "bush", "x":  40 },

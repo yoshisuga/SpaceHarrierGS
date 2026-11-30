@@ -1,0 +1,23 @@
+{
+  "name": "Ambient test: random scenery stays within its settings",
+  "theme": 0,
+  "speed": 16,
+  "probe_steps": [1, 50, 140],
+  "probe_trace": true,
+  "probe_frames": 220,
+  "probe_invincible": true,
+  "check_ambient": true,
+  "events": [
+    { "dist": 0, "op": "ambient", "density": 40, "spread": 50,
+      "mix": [ { "type": "tree", "weight": 3 },
+               { "type": "rock", "weight": 2, "alt": [56, 87] },
+               { "type": "bush", "weight": 1 } ] },
+
+    { "dist": 100, "op": "ambient", "density": 0 },
+
+    { "dist": 130, "op": "ambient", "density": 60, "spread": 100,
+      "mix": [ { "type": "bush", "weight": 1 } ] },
+
+    { "dist": 400, "op": "end" }
+  ]
+}

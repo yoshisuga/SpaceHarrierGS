@@ -2,6 +2,7 @@
   "name": "Shooting test: player bullets vs scenery",
   "theme": 0,
   "speed": 16,
+  "probe_steps": [1, 11, 36, 61, 86, 111, 131, 156, 186, 211, 225],
   "probe_invincible": true,
   "probe_harrier": [
     { "step": 0,   "col": 60, "row": 140 },

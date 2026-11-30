@@ -157,6 +157,29 @@ slot: the engine picks a free one. Ambient spawning leaves at least 2 slots
 free so that `place` events have room. If no slot is free, the `place` is
 dropped.
 
+## Testing
+
+Run every test level (`levels/test_*.json`) and get a pass/fail summary:
+
+```bash
+tools/runtests.sh
+```
+
+| Test level | Checks |
+|---|---|
+| `test_place` | Mixed objects drawn at the projected position |
+| `test_row4` | Four trees side by side, centred |
+| `test_collide` | Player hit/miss cases |
+| `test_shoot` | Player shots: destroyed/survives cases |
+| `test_events` | Timeline frame by frame: distance, SPEED, THEME (palette and ground colours), LOOP, movement, spawn depth |
+| `test_ambient` | Random scenery stays within type mix, spread, altitude, density 0 and slot reserve |
+
+Each level stores the steps to screenshot in `"probe_steps"`. Test-only keys
+(all `probe_*`, `check_*`, `expect*`, `why`) are ignored by the compiler.
+`"probe_trace": true` logs every game frame; `"probe_frames": N` stops
+after N frames. Tests always pin the Harrier (default column 60, row 140)
+and run MAME with `-nomouse`, so moving your own mouse can't disturb them.
+
 ## Testing placement
 
 `tools/leveltest.sh` runs a level in MAME (windowed, headless) and checks

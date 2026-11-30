@@ -20,6 +20,12 @@
 --      PROBE_FIRE "7,32,..."  (optional) press fire once LevelStep reaches
 --                    each step (sets FireFlag, as the spacebar does)
 --      PROBE_INVINCIBLE=1 (optional) keep the Harrier invincible
+--      PROBE_TRACE=1 (optional) log {"type":"frame"} for every game frame
+--      PROBE_FRAMES=N (optional) stop after N game frames (else after the
+--                    last requested step)
+--
+-- Snapshots: a requested step is captured on the first displayed frame at
+-- or past it (steps advance by speed/16 per frame).
 --
 -- Logs {"type":"explode"} when a scenery slot turns into an explosion
 -- (it was shot), and {"type":"fire"} for each fire press.
@@ -52,7 +58,10 @@ local log = assert(io.open(os.getenv("PROBE_LOG"), "w"))
 local sig = { 56, 44, 34, 28, 22, 18, 15, 12, 10, 8, 6, 5, 4, 3, 2, 1 }
 local sp, base
 local nextSearch = 30
-local saved, shot, nshot = {}, {}, 0
+local shot, nshot = {}, 0
+local prevDrawn, nframes = nil, 0
+local trace = os.getenv("PROBE_TRACE") == "1"
+local maxFrames = tonumber(os.getenv("PROBE_FRAMES") or "")
 
 -- Scan expansion RAM only (banks $02-$7F). Never read banks $00/$01/$E0/$E1:
 -- reads of $C0xx there hit I/O soft switches and derail the machine.
@@ -73,6 +82,18 @@ end
 
 local function w(name, o) return sp:read_u16(base + syms[name] + (o or 0)) end
 
+-- Optional level-system fields (when the symbols were passed in)
+local function extra()
+  local t = {}
+  for _, n in ipairs({ "ScrollSpeed", "CurrentStage", "LevelFrac", "LevelEvt",
+                       "LevelEvtOn", "AmbDensity" }) do
+    if syms[n] then t[#t + 1] = string.format('"%s":%d', n, w(n)) end
+  end
+  -- Palette 0 checker colours ($4 and $E): bank $E1 RAM, not I/O
+  t[#t + 1] = string.format('"pal0":[%d,%d]', sp:read_u16(0xE19E08), sp:read_u16(0xE19E1C))
+  return table.concat(t, ",") .. ","
+end
+
 local function state()
   local objs = {}
   for slot = 0, 23 do
@@ -89,9 +110,9 @@ local function state()
     dead = w("PlayerDead") ~= 0,
     step = w("LevelStep"),
     json = string.format(
-      '"step":%d,"dead":%d,"cx":%d,"ligne":%d,"hrow":%d,"hcol":%d,"objs":[%s]',
+      '"step":%d,"dead":%d,"cx":%d,"ligne":%d,"hrow":%d,"hcol":%d,%s"objs":[%s]',
       w("LevelStep"), w("PlayerDead"), w("Coordonnee_X"), w("Ligne_Damier"),
-      w("HarrierRow"), w("HarrierCol"), table.concat(objs, ","))
+      w("HarrierRow"), w("HarrierCol"), extra(), table.concat(objs, ","))
   }
 end
 
@@ -238,10 +259,6 @@ sub = emu.add_machine_frame_notifier(function()
     log:write(string.format('{"type":"hitshot","index":%d,"step":%d}\n', nfile, hitPending))
     nfile = nfile + 1
     hitPending = nil
-    if nshot == #steps then
-      log:write(string.format('{"type":"done","step":%d}\n', k))
-      return finish()
-    end
   end
   if st.dead and not wasDead then
     log:write(string.format('{"type":"hit",%s}\n', st.json))
@@ -251,29 +268,39 @@ sub = emu.add_machine_frame_notifier(function()
   end
   wasDead = st.dead
 
-  saved[k] = st
-  local prev = k - 1
-  if want[prev] and saved[prev] and not shot[prev] and saved[prev].dead then
-    -- player was dead in that frame: nothing to compare, don't wait for it
-    shot[prev] = true
-    nshot = nshot + 1
-    log:write(string.format('{"type":"skipped","step":%d,"reason":"player dead"}\n', prev))
-    print(string.format("PROBE step %d skipped (player dead)", prev))
-    if nshot == #steps and not hitPending then
-      log:write(string.format('{"type":"done","step":%d}\n', k))
-      return finish()
+  -- A new game frame started drawing: the display now shows prevDrawn,
+  -- the state the previous frame was drawn from.
+  if starting and prevDrawn then
+    nframes = nframes + 1
+    if trace then
+      log:write(string.format('{"type":"frame","n":%d,%s}\n', nframes, prevDrawn.json))
     end
-  elseif want[prev] and saved[prev] and not shot[prev] then
-    manager.machine.video:snapshot()
-    shot[prev] = true
-    log:write(string.format('{"type":"shot","index":%d,%s}\n', nfile, saved[prev].json))
-    log:flush()
-    print(string.format("PROBE snapshot %d = step %d", nfile, prev))
-    nfile = nfile + 1
-    nshot = nshot + 1
-    if nshot == #steps and not hitPending then
-      log:write(string.format('{"type":"done","step":%d}\n', k))
+    -- Screenshot every requested step this frame has reached (steps can
+    -- advance by more than 1 per frame at higher speeds)
+    local reached = {}
+    for _, s in ipairs(steps) do
+      if not shot[s] and prevDrawn.step >= s then reached[#reached + 1] = s end
+    end
+    if #reached > 0 then
+      for _, s in ipairs(reached) do shot[s] = true end
+      nshot = nshot + #reached
+      if prevDrawn.dead then
+        log:write(string.format('{"type":"skipped","step":%d,"reason":"player dead"}\n', prevDrawn.step))
+        print(string.format("PROBE step %d skipped (player dead)", prevDrawn.step))
+      else
+        manager.machine.video:snapshot()
+        log:write(string.format('{"type":"shot","index":%d,%s}\n', nfile, prevDrawn.json))
+        print(string.format("PROBE snapshot %d = step %d", nfile, prevDrawn.step))
+        nfile = nfile + 1
+      end
+      log:flush()
+    end
+    local stepsDone = nshot == #steps
+    local framesDone = maxFrames and nframes >= maxFrames
+    if (stepsDone and not maxFrames or framesDone) and not hitPending then
+      log:write(string.format('{"type":"done","step":%d,"frames":%d}\n', k, nframes))
       return finish()
     end
   end
+  prevDrawn = st
 end)

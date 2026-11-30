@@ -65,8 +65,10 @@ cd "$MAME_DIR"
 # -window -nomaximize: mame.ini has window=0 (full screen) and maximize=1.
 #   Full screen took over the display and forced a power-off once, so
 #   every automated run must be windowed. Never drop these flags.
+# -nomouse: otherwise MAME reads the host mouse and moves the Harrier
+#   mid-test whenever the user moves theirs.
 SNAP_TIMES="$TIMES" ./appulator apple2gs -sl7 cffa2 -hard1 "$OUT/test.hdv" \
-    -window -nomaximize -resolution 640x480 \
+    -window -nomaximize -resolution 640x480 -nomouse \
     -ramsize 8M -nodebug -nothrottle -video none -sound none -skip_gameinfo \
     -snapshot_directory "$OUT/snap" -nvram_directory "$OUT/nvram" \
     -cfg_directory "$OUT/cfg" \

@@ -1,0 +1,25 @@
+{
+  "name": "Events test: speed changes, theme changes, loop",
+  "theme": 0,
+  "speed": 16,
+  "probe_steps": [1, 55, 65, 105],
+  "probe_trace": true,
+  "probe_frames": 150,
+  "check_events": true,
+  "events": [
+    { "dist": 2,   "op": "place", "type": "tree", "x": -30 },
+
+    { "dist": 20,  "op": "speed", "speed": 32 },
+    { "dist": 22,  "op": "place", "type": "tree", "x": 30 },
+
+    { "dist": 60,  "op": "theme", "theme": 2 },
+
+    { "dist": 80,  "op": "speed", "speed": 8 },
+    { "dist": 82,  "op": "place", "type": "bush", "x": 0 },
+
+    { "dist": 100, "op": "theme", "theme": 0 },
+    { "dist": 100, "op": "speed", "speed": 16 },
+
+    { "dist": 120, "op": "loop" }
+  ]
+}

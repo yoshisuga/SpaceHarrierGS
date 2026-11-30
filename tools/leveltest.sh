@@ -2,7 +2,8 @@
 # Level placement test: run a level in MAME (windowed, headless) and check
 # every object on screen is where the engine's projection says it should be.
 #
-# Usage: tools/leveltest.sh levels/test_place.json "4,8,12,16"
+# Usage: tools/leveltest.sh levels/test_place.json ["4,8,12,16"]
+#        (steps default to the level's "probe_steps")
 #
 # 1. Compiles the level and puts it on a COPY of SpaceHarrier.2mg as
 #    /s/LEVELS/L1.LVL (SpaceHarrier.2mg itself is not changed).
@@ -18,8 +19,10 @@
 set -e
 cd "$(dirname "$0")/.."
 ROOT="$(pwd)"
-LEVEL="${1:?usage: tools/leveltest.sh level.json steps}"
-STEPS="${2:?usage: tools/leveltest.sh level.json steps}"
+LEVEL="${1:?usage: tools/leveltest.sh level.json [steps]}"
+# Steps to screenshot: 2nd argument, else the level's "probe_steps"
+STEPS="${2:-$(python3 -c 'import json,sys
+print(",".join(str(s) for s in json.load(open(sys.argv[1])).get("probe_steps", [1])))' "$LEVEL")}"
 OUT="$ROOT/.mametest"
 DISK="$OUT/leveltest.2mg"
 
@@ -34,17 +37,25 @@ mkdir -p build/lt && cp build/LT.LVL "build/lt/L1.LVL#060000"
 PROBE_SYMS=$(python3 tools/syms.py MAINSEG_Output.txt Decalage_Y Shape_Hauteur \
     ObjArray ObjZ LevelStep Ligne_Damier Coordonnee_X HarrierRow HarrierCol \
     PlayerDead Shape_Largeur _dsJSL _Nbr_Shape _Colonne_Shape _screenRow \
-    _Exploreur _Profondeur _siFlags _plTmp FireFlag Invincible)
+    _Exploreur _Profondeur _siFlags _plTmp FireFlag Invincible \
+    ScrollSpeed CurrentStage LevelFrac LevelEvt LevelEvtOn AmbDensity)
 # Optional test-only Harrier moves: "probe_harrier": [{"step","col","row"}]
 PROBE_HARRIER=$(python3 -c 'import json,sys
 d=json.load(open(sys.argv[1]))
-print(";".join("%d:%d:%d" % (m["step"], m["col"], m["row"]) for m in d.get("probe_harrier", [])))' "$LEVEL")
+moves = d.get("probe_harrier") or [{"step": 0, "col": 60, "row": 140}]   # default: pinned
+print(";".join("%d:%d:%d" % (m["step"], m["col"], m["row"]) for m in moves))' "$LEVEL")
 # Optional test-only fire presses and invincibility
 PROBE_FIRE=$(python3 -c 'import json,sys
 print(",".join(str(s) for s in json.load(open(sys.argv[1])).get("probe_fire", [])))' "$LEVEL")
 PROBE_INVINCIBLE=$(python3 -c 'import json,sys
 print("1" if json.load(open(sys.argv[1])).get("probe_invincible") else "0")' "$LEVEL")
 export PROBE_FIRE PROBE_INVINCIBLE
+# Optional per-frame trace and run length: "probe_trace": true, "probe_frames": N
+PROBE_TRACE=$(python3 -c 'import json,sys
+print("1" if json.load(open(sys.argv[1])).get("probe_trace") else "0")' "$LEVEL")
+PROBE_FRAMES=$(python3 -c 'import json,sys
+print(json.load(open(sys.argv[1])).get("probe_frames", ""))' "$LEVEL")
+export PROBE_TRACE PROBE_FRAMES
 export PROBE_SYMS PROBE_HARRIER PROBE_STEPS="$STEPS" PROBE_LOG="$OUT/levelprobe.jsonl"
 export MAME_LUA="$ROOT/tools/mame_levelprobe.lua"
 tools/mame_snap.sh 0 "$DISK"
@@ -63,5 +74,17 @@ if grep -q '"expect_shot"' "$LEVEL"; then
     echo
     echo "== Shooting =="
     python3 tools/check_shooting.py "$LEVEL" "$OUT/levelprobe.jsonl" || status=1
+fi
+# Timeline/events check ("check_events": true) and ambient check
+if grep -q '"check_events": *true' "$LEVEL"; then
+    echo
+    echo "== Events =="
+    python3 tools/check_events.py "$LEVEL" build/LT.LVL "$OUT/levelprobe.jsonl" \
+        "$OUT/snap/apple2gs" || status=1
+fi
+if grep -q '"check_ambient": *true' "$LEVEL"; then
+    echo
+    echo "== Ambient =="
+    python3 tools/check_ambient.py "$LEVEL" "$OUT/levelprobe.jsonl" || status=1
 fi
 exit $status
