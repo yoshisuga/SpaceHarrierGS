@@ -273,11 +273,36 @@ Taille          equ  16
             ;   down to the horizon (rows above it are still blank);
             ; - rows below the 60-row checkerboard.
             ; The checkerboard overwrites its own rows completely.
+            ; Sky band = rows above both this frame's and last frame's
+            ; mountain top. There, only last frame's sprite columns are
+            ; dirty; from the band's end down to the horizon clear in full.
             lda    Ligne_Damier
             sec
+            sbc    #14
+            sta    MtnTop             ; this frame's mountain top row
+            cmp    LastMtnTop
+            bcc    :beOk
+            lda    LastMtnTop
+:beOk       sta    _bandEnd           ; min(MtnTop, LastMtnTop)
+            sec
             sbc    LastDirtyTop
-            tay                       ; rows LastDirtyTop..horizon-1
+            beq    :noSkyClr
+            bmi    :noSkyClr
+            tay                       ; band rows LastDirtyTop.._bandEnd-1
+            lda    LastSkyL
+            lsr
+            sta    _spL               ; first word
+            lda    LastSkyR
+            inc
+            lsr
+            sta    _spR               ; end word
             lda    LastDirtyTop
+            jsr    ClearSpan
+:noSkyClr   lda    Ligne_Damier
+            sec
+            sbc    _bandEnd
+            tay                       ; full rows _bandEnd..horizon-1
+            lda    _bandEnd
             jsr    ClearRows
             lda    Ligne_Damier
             clc
@@ -294,10 +319,11 @@ Taille          equ  16
 :noBotClr
             ; This frame's highest drawn row starts at the mountain top
             ; (Print_Shape, the Harrier and the FPS readout lower it)
-            lda    Ligne_Damier
-            sec
-            sbc    #14
+            lda    MtnTop
             sta    DirtyTop
+            lda    #128               ; empty sky span: SkyL > SkyR
+            sta    SkyL
+            stz    SkyR
 
             ; Set up SCBs: checker palette banding + sky gradient
             jsr    SetupDamierSCB
@@ -368,7 +394,21 @@ Taille          equ  16
             cmp    DirtyTop
             bcs    :hDirtyOk
             sta    DirtyTop
-:hDirtyOk   lda    HarrierRow
+:hDirtyOk   cmp    MtnTop
+            bcs    :hSkyOk            ; not in the sky band
+            lda    HarrierCol
+            cmp    SkyL
+            bcs    :hSkyL
+            sta    SkyL
+:hSkyL      clc
+            adc    #16                ; Harrier is 16 bytes wide
+            cmp    #128               ; clamp: the span chains end at 64 words
+            bcc    :hSkyR
+            lda    #128
+:hSkyR      cmp    SkyR
+            bcc    :hSkyOk
+            sta    SkyR
+:hSkyOk     lda    HarrierRow
             asl
             tax
             lda    TBA,x
@@ -394,13 +434,43 @@ _DrawMan    equ    *-3                ; points to the 3-byte JSL operand
             rep    #$20
             ; Copy rows that changed: from the highest row drawn this frame
             ; or last frame (last frame's sprites were cleared this frame)
+            ; Sky band: union of this and last frame's sprite columns
             lda    DirtyTop
             cmp    LastDirtyTop
-            bcc    :tsbFrom
+            bcc    :tsbTop
             lda    LastDirtyTop
-:tsbFrom    jsr    TSBRows            ; copy aux → display
+:tsbTop     sta    _crTmp2            ; first changed row
+            lda    _bandEnd
+            sec
+            sbc    _crTmp2
+            beq    :noSkyTsb
+            bmi    :noSkyTsb
+            tay
+            lda    SkyL
+            cmp    LastSkyL
+            bcc    :tsbL
+            lda    LastSkyL
+:tsbL       lsr
+            sta    _spL
+            lda    SkyR
+            cmp    LastSkyR
+            bcs    :tsbR
+            lda    LastSkyR
+:tsbR       inc
+            lsr
+            sta    _spR
+            lda    _crTmp2
+            jsr    TSBSpan
+:noSkyTsb   lda    _bandEnd           ; mountains, ground: full rows
+            jsr    TSBRows            ; copy aux → display
             lda    DirtyTop
             sta    LastDirtyTop
+            lda    SkyL
+            sta    LastSkyL
+            lda    SkyR
+            sta    LastSkyR
+            lda    MtnTop
+            sta    LastMtnTop
 
             ; Hit flash: show red border while timer active
             lda    HitFlashTimer
@@ -561,7 +631,8 @@ DoQuit      jsr    SHR_Off
 ; =====================================================================
 FPS_WINDOW  equ    120               ; ticks per measurement (2 s)
 FPS_ROW     equ    3
-FPS_OFFSET  equ    FPS_ROW*160+4     ; screen row 3, byte column 4
+FPS_COL     equ    4
+FPS_OFFSET  equ    FPS_ROW*160+FPS_COL ; screen row 3, byte column 4
 
 UpdateFPS
             rep    #$30
@@ -629,10 +700,18 @@ UpdateFPS
             lda    #$FFFF
             sta    _fpsShown
             jsr    BlankFPS
-:ufDirty    lda    #FPS_ROW          ; make sure its rows get copied
+:ufDirty    lda    #FPS_ROW          ; make sure its cells get copied
             cmp    DirtyTop
-            bcs    :ufRts
+            bcs    :ufTop
             sta    DirtyTop
+:ufTop      lda    #FPS_COL
+            cmp    SkyL
+            bcs    :ufL
+            sta    SkyL
+:ufL        lda    #FPS_COL+8        ; four glyphs x 2 bytes
+            cmp    SkyR
+            bcc    :ufRts
+            sta    SkyR
 :ufRts      rts
 
 ; BlankFPS — erase the four glyph cells
@@ -649,8 +728,34 @@ BlankFPS
             bne    :bfLoop
             rts
 
-; DrawFPS — draw FpsTenths as "NN.N" (leading zero suppressed)
+; DrawFPS — draw FpsTenths as "NN.N" (leading zero suppressed). Digits
+; are worked out only when the value changes (Div16 is not cheap).
 DrawFPS
+            lda    FpsTenths
+            cmp    _fpsCached
+            beq    :dfDraw
+            sta    _fpsCached
+            jsr    FpsDigits
+:dfDraw     ldx    #FPS_OFFSET
+            lda    _fpsG0
+            jsr    DrawGlyph
+            inx
+            inx
+            lda    _fpsG1
+            jsr    DrawGlyph
+            inx
+            inx
+            lda    #10               ; '.'
+            jsr    DrawGlyph
+            inx
+            inx
+            lda    _fpsG3
+            jsr    DrawGlyph
+            rts
+
+; FpsDigits — FpsTenths -> glyph indices _fpsG0 (tens, 11 = blank),
+; _fpsG1 (ones), _fpsG3 (tenths)
+FpsDigits
             lda    FpsTenths
             cmp    #1000
             bcc    :dfOk
@@ -662,23 +767,14 @@ DrawFPS
             lda    _dvR
             sta    _fpsDTenth
             jsr    Div16             ; _dvN = tens, _dvR = ones (divisor still 10)
-            ldx    #FPS_OFFSET
             lda    _dvN
-            bne    :dfTens
+            bne    :fdTens
             lda    #11               ; leading zero: blank glyph
-:dfTens     jsr    DrawGlyph
-            inx
-            inx
+:fdTens     sta    _fpsG0
             lda    _dvR
-            jsr    DrawGlyph         ; ones
-            inx
-            inx
-            lda    #10
-            jsr    DrawGlyph         ; '.'
-            inx
-            inx
+            sta    _fpsG1
             lda    _fpsDTenth
-            jsr    DrawGlyph         ; tenths
+            sta    _fpsG3
             rts
 
 ; DrawGlyph — A = glyph (0-9 digits, 10 = '.'), X = screen offset from
@@ -743,6 +839,17 @@ _fpsShown   da     $FFFE             ; value last drawn ($FFFF = erased)
 DirtyTop    da     0                 ; highest row drawn this frame
 LastDirtyTop da    0                 ; ... last frame (0: first frame copies all)
 _crDP       ds     2
+MtnTop      ds     2                 ; mountain top row this frame
+LastMtnTop  da     0                 ; ... last frame (0: first frame full)
+SkyL        ds     2                 ; sky-band dirty columns [SkyL, SkyR)
+SkyR        ds     2
+LastSkyL    da     0                 ; ... last frame (first frame: full width)
+LastSkyR    da     128
+_bandEnd    ds     2
+_fpsCached  da     $FFFF
+_fpsG0      ds     2
+_fpsG1      ds     2
+_fpsG3      ds     2
 _crTmp      ds     2
 _crTmp2     ds     2
 FpsTenths   da     0                 ; last measured fps * 10
@@ -1081,6 +1188,219 @@ TSBRows
             and    #$FFCF            ; disable RAMRD+RAMWRT
             stal   $E1C068
             rts
+
+; =====================================================================
+; Span clear/copy for the sky band. In the sky, only the columns sprites
+; touched need clearing and copying; these run a column range [L,R) (in
+; words) over a block of rows by entering an unrolled STZ/TSB chain at
+; word L, with an RTS patched in at word R for the duration of the call.
+; In: A = first row, Y = row count, _spL/_spR = first/end word (0-64)
+; =====================================================================
+ClearSpan
+            ldx    #StzChain
+            bra    SpanRun
+TSBSpan
+            ldx    #TsbChain
+SpanRun
+            stx    _spChain
+            cpy    #0
+            BEQL   :srRts
+            sta    _spTmp
+            lda    _spL
+            cmp    _spR
+            BCSL   :srRts            ; empty span
+            lda    _spTmp
+            asl
+            tax
+            lda    TBA,x
+            sta    _spRow            ; shadow address of first row
+            sty    _spCount
+            ; entry point: chain + 2*L
+            lda    _spL
+            asl
+            clc
+            adc    _spChain
+            sta    _spJsr+1
+            ; patch an RTS at chain + 2*R (restored below)
+            lda    _spR
+            asl
+            clc
+            adc    _spChain
+            sta    _spEnd
+            tax
+            sep    #$20
+            lda    |0,x
+            sta    _spSave
+            lda    #$60              ; RTS
+            sta    |0,x
+            rep    #$20
+            ldal   $E1C068
+            ora    #$30              ; enable RAMRD+RAMWRT
+            stal   $E1C068
+            ldx    _spCount
+:srRow      lda    _spRow
+            tcd                      ; DP = this row
+            lda    #0                ; TSB chain needs A = 0
+_spJsr      jsr    StzChain          ; operand patched above
+            lda    _spRow
+            clc
+            adc    #$A0
+            sta    _spRow
+            dex
+            bne    :srRow
+            lda    #0
+            tcd
+            ldal   $E1C068
+            and    #$FFCF            ; disable RAMRD+RAMWRT
+            stal   $E1C068
+            ldx    _spEnd
+            sep    #$20
+            lda    _spSave
+            sta    |0,x              ; restore the patched byte
+            rep    #$20
+:srRts      rts
+
+StzChain
+            stz    $00
+            stz    $02
+            stz    $04
+            stz    $06
+            stz    $08
+            stz    $0A
+            stz    $0C
+            stz    $0E
+            stz    $10
+            stz    $12
+            stz    $14
+            stz    $16
+            stz    $18
+            stz    $1A
+            stz    $1C
+            stz    $1E
+            stz    $20
+            stz    $22
+            stz    $24
+            stz    $26
+            stz    $28
+            stz    $2A
+            stz    $2C
+            stz    $2E
+            stz    $30
+            stz    $32
+            stz    $34
+            stz    $36
+            stz    $38
+            stz    $3A
+            stz    $3C
+            stz    $3E
+            stz    $40
+            stz    $42
+            stz    $44
+            stz    $46
+            stz    $48
+            stz    $4A
+            stz    $4C
+            stz    $4E
+            stz    $50
+            stz    $52
+            stz    $54
+            stz    $56
+            stz    $58
+            stz    $5A
+            stz    $5C
+            stz    $5E
+            stz    $60
+            stz    $62
+            stz    $64
+            stz    $66
+            stz    $68
+            stz    $6A
+            stz    $6C
+            stz    $6E
+            stz    $70
+            stz    $72
+            stz    $74
+            stz    $76
+            stz    $78
+            stz    $7A
+            stz    $7C
+            stz    $7E
+            rts
+TsbChain
+            tsb    $00
+            tsb    $02
+            tsb    $04
+            tsb    $06
+            tsb    $08
+            tsb    $0A
+            tsb    $0C
+            tsb    $0E
+            tsb    $10
+            tsb    $12
+            tsb    $14
+            tsb    $16
+            tsb    $18
+            tsb    $1A
+            tsb    $1C
+            tsb    $1E
+            tsb    $20
+            tsb    $22
+            tsb    $24
+            tsb    $26
+            tsb    $28
+            tsb    $2A
+            tsb    $2C
+            tsb    $2E
+            tsb    $30
+            tsb    $32
+            tsb    $34
+            tsb    $36
+            tsb    $38
+            tsb    $3A
+            tsb    $3C
+            tsb    $3E
+            tsb    $40
+            tsb    $42
+            tsb    $44
+            tsb    $46
+            tsb    $48
+            tsb    $4A
+            tsb    $4C
+            tsb    $4E
+            tsb    $50
+            tsb    $52
+            tsb    $54
+            tsb    $56
+            tsb    $58
+            tsb    $5A
+            tsb    $5C
+            tsb    $5E
+            tsb    $60
+            tsb    $62
+            tsb    $64
+            tsb    $66
+            tsb    $68
+            tsb    $6A
+            tsb    $6C
+            tsb    $6E
+            tsb    $70
+            tsb    $72
+            tsb    $74
+            tsb    $76
+            tsb    $78
+            tsb    $7A
+            tsb    $7C
+            tsb    $7E
+            rts
+
+_spChain    ds     2
+_spTmp      ds     2
+_spRow      ds     2
+_spCount    ds     2
+_spEnd      ds     2
+_spSave     ds     2
+_spL        ds     2
+_spR        ds     2
 
 ; =====================================================================
 ; UpdateHorizon — map Harrier's Y position to horizon row (Ligne_Damier)
@@ -4008,7 +4328,29 @@ Print_Shape
             cpx    DirtyTop        ; track the highest row drawn this frame
             bcs    :dtOk
             stx    DirtyTop
-:dtOk
+:dtOk       cpx    MtnTop          ; sprite reaches into the sky band?
+            bcs    :skyOk
+            lda    _Colonne_Shape  ; widen the sky span to its columns
+            bpl    :slPos
+            lda    #0
+:slPos      cmp    SkyL
+            bcs    :slOk
+            sta    SkyL
+:slOk       ldy    _Nbr_Shape
+            lda    Shape_Largeur,y
+            and    #$00FF
+            bne    :swOk
+            lda    #8
+:swOk       clc
+            adc    _Colonne_Shape  ; right edge (exclusive)
+            bmi    :skyOk
+            cmp    #128
+            bcc    :srOk
+            lda    #128
+:srOk       cmp    SkyR
+            bcc    :skyOk
+            sta    SkyR
+:skyOk
             lda    _Nbr_Shape      ; A = shape number
             ldy    _Colonne_Shape  ; Y = column (byte offset)
             jsr    Draw_Shape
