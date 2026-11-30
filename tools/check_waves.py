@@ -78,6 +78,8 @@ def main():
         path = paths[w["path"]]
         members = inst[k:k + w["count"]]
         k += w["count"]
+        for m in members:
+            m["wave"] = w
         print(f"wave @ dist {w['dist']}: {w['count']} x nature {w['type']:#x}, path {w['path']} "
               f"({path['n']} frames), interval {w['interval']}, x {w['x']}{w['dx']:+d}/member")
         if len(members) < w["count"]:
@@ -114,14 +116,14 @@ def main():
                   f"{'all samples match' if not bad else f'{bad} mismatch(es)'}")
 
     # Enemy bullets: each must start on a frame where a member is at a fire frame
-    fire_frames = {(w["path"], f) for w in waves
-                   for f in range(paths[w["path"]]["n"]) if paths[w["path"]]["frames"][f][3] & 1}
     shooters = {}
     for m in inst:
+        if "wave" not in m:
+            continue
+        path = paths[m["wave"]["path"]]
         for kf, (f, o) in enumerate(m["samples"]):
-            for w in waves:
-                if (w["path"], kf) in fire_frames:
-                    shooters.setdefault(f["n"], []).append(m["slot"])
+            if kf < path["n"] and path["frames"][kf][3] & 1:   # its own path's fire frames
+                shooters.setdefault(f["n"], []).append(m["slot"])
     prev, spawned = set(), []
     for f in frames:
         now = {o["slot"] for o in f["objs"] if o["slot"] in EBULLET_SLOTS

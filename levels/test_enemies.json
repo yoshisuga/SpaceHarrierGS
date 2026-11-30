@@ -1,0 +1,39 @@
+{
+  "name": "Enemy types test: robots, tridents, ships; mirror and alternate",
+  "theme": 0,
+  "speed": 16,
+  "probe_steps": [1, 20, 35, 50, 72, 80, 88, 135, 145, 160],
+  "probe_trace": true,
+  "probe_frames": 200,
+  "probe_invincible": true,
+  "check_waves": true,
+  "paths": {
+    "walk_in": {
+      "keys": [ { "t": 0,  "x": 0,  "alt": 0, "depth": 14 },
+                { "t": 30, "x": 0,  "alt": 0, "depth": 3 },
+                { "t": 40, "x": 50, "alt": 0, "depth": 1 } ],
+      "fire": [25]
+    },
+    "swoop": {
+      "keys": [ { "t": 0,  "x": -60, "alt": 130, "depth": 4 },
+                { "t": 16, "x": 0,   "alt": 50,  "depth": 2 },
+                { "t": 32, "x": 60,  "alt": 130, "depth": 4 } ],
+      "fire": [16]
+    },
+    "rise_and_away": {
+      "keys": [ { "t": 0,  "x": 0,  "alt": 0,   "depth": 3 },
+                { "t": 18, "x": 0,  "alt": 150, "depth": 3 },
+                { "t": 40, "x": 10, "alt": 110, "depth": 14 } ],
+      "fire": [20]
+    }
+  },
+  "events": [
+    { "dist": 5,   "op": "wave", "type": "robot", "path": "walk_in",
+      "count": 3, "interval": 8, "x": -30, "dx": 30 },
+    { "dist": 70,  "op": "wave", "type": "trident", "path": "swoop",
+      "count": 4, "interval": 5, "x": 0, "dx": 0, "alternate": true },
+    { "dist": 125, "op": "wave", "type": "ship", "path": "rise_and_away",
+      "count": 4, "interval": 6, "x": 20, "dx": 0, "mirror": true },
+    { "dist": 400, "op": "end" }
+  ]
+}

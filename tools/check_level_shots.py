@@ -29,8 +29,11 @@ SRC = os.path.join(os.path.dirname(__file__), "..", "App.Main.s")
 SCENERY = {0: ("tree", 24, 16, "Tbl_Tree"),
            1: ("rock", 62, 8, "Tbl_Pierre"),
            2: ("bush", 78, 14, "Tbl_Buisson"),
-           0x83: ("ship", 92, 15, "Tbl_Ship")}
-FLY = {0x83}            # OF_FLY: altitude scale floor of 12
+           0x83: ("ship", 92, 15, "Tbl_Ship"),
+           0x84: ("robot", 131, 15, "Tbl_Robot"),
+           0x85: ("trident", 122, 9, "Tbl_Trident")}
+FLY = {0x83, 0x84, 0x85}   # OF_FLY: altitude scale floor of 12
+TRIDENT = 0x85          # frames 0-3 animate at depth 0; depth d>0 uses frame 4+min(d,4)
 # Objects drawn but not checked: their boxes are only excluded from other
 # objects' measurements (bullets and explosions next to ships, trees...)
 AUX = {0x81: ("shot", 51, 11, "Tbl_Tir"),
@@ -59,7 +62,10 @@ def expected_box(obj, shot, decal, frames, hauteur):
     """Mirror of Print_Shape. Returns dict or None if the engine skips it."""
     name, base, ndepth, label = SCENERY[obj["nature"]]
     depth = obj["depth"]
-    dclamp = min(depth, ndepth - 1)
+    if obj["nature"] == TRIDENT:
+        dclamp = 4 + min(depth, 4)       # depth 0 is animated: handled as AUX
+    else:
+        dclamp = min(depth, ndepth - 1)
     shape = base + dclamp
     scale = decal[depth]
     delta = s16((obj["hori"] - shot["cx"]) & 0xFFFF)
@@ -81,9 +87,11 @@ def expected_box(obj, shot, decal, frames, hauteur):
 
 def aux_box(obj, shot, decal, frames, hauteur):
     """Approximate screen box of a bullet/explosion (exclusion only)."""
-    name, base, n, label = AUX[obj["nature"]]
+    name, base, n, label = AUX.get(obj["nature"]) or SCENERY[obj["nature"]]
     depth = obj["depth"]
-    if obj["nature"] == 0x86:            # enemy bullet: rotation frames at depth 0
+    if obj["nature"] == TRIDENT:         # animated at depth 0: largest frame
+        idx = 0
+    elif obj["nature"] == 0x86:            # enemy bullet: rotation frames at depth 0
         idx = 0 if depth == 0 else 5 + min(depth, 9)
     else:
         idx = min(depth, n - 1)
@@ -230,12 +238,14 @@ def main():
         img = images[shot["index"]]
         static = statics[(shot["cx"], shot["ligne"])]
         harrier = to_snap(shot["hcol"], shot["hrow"], 16, 48)
-        objs = [o for o in shot["objs"] if o["nature"] in SCENERY and o["depth"] < 16]
+        objs = [o for o in shot["objs"] if o["nature"] in SCENERY and o["depth"] < 16
+                and not (o["nature"] == TRIDENT and o["depth"] == 0)]
         exp = [(o, expected_box(o, shot, decal, frames, hauteur)) for o in objs]
         placed = [(o, e, to_snap(e["col"], e["row"], e["w"], e["h"])) for o, e in exp if e]
         boxes = [b for _, _, b in placed]
         auxb = [b for b in (aux_box(o, shot, decal, frames, hauteur) for o in shot["objs"]
-                            if o["nature"] in AUX and o["depth"] < 16) if b]
+                            if (o["nature"] in AUX or (o["nature"] == TRIDENT and o["depth"] == 0))
+                            and o["depth"] < 16) if b]
         bg = background(img, boxes + [harrier] + auxb)
         report.append(f"step {shot['step']} (snapshot {shot['index']:04d}): "
                       f"camera x={shot['cx']} horizon={shot['ligne']}")

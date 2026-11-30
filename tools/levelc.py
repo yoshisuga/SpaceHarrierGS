@@ -29,7 +29,9 @@ TYPES = {
 
 # Enemy types available to waves: name -> nature code
 ENEMIES = {
-    "ship": 0x83,
+    "ship": 0x83,       # 15 distance sizes
+    "robot": 0x84,      # 15 distance sizes
+    "trident": 0x85,    # 5 distance sizes (depth 0-4), animates at depth 0
 }
 MAX_WAVE = 8
 

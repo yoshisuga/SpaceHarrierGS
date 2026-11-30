@@ -127,7 +127,16 @@ defined once at the top level of the JSON and used by `wave` events.
 slots) of `type` on `path`. Member *i* starts `i * interval` frames after
 the first, at x offset `x + i * dx`. `"mirror": true` flips the path left
 to right for every member; `"alternate": true` flips every other member.
-Enemy types: `ship`.
+Enemy types:
+
+| Type | Nature | Sprites |
+|---|---|---|
+| `ship` | $83 | 15 distance sizes |
+| `robot` | $84 | 15 distance sizes |
+| `trident` | $85 | 5 distance sizes (depth 0-4; farther away it uses the smallest), plus 4 animation frames played at depth 0 |
+
+All three are flying types (`OF_FLY`: altitude scale floor of 12), solid
+and shootable.
 
 A shot enemy explodes and leaves its path. A path enemy hits the player by
 the same rule as scenery: Z below 16 and its sprite overlapping the Harrier
