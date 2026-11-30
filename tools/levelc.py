@@ -17,7 +17,7 @@ VERSION = 1
 HEADER_SIZE = 16
 MAX_SIZE = 0x8000          # LEVEL_BASE $438000 .. $43FFFF
 
-OP_END, OP_SPEED, OP_AMBIENT, OP_PLACE, OP_THEME, OP_LOOP, OP_WAVE = range(7)
+OP_END, OP_SPEED, OP_AMBIENT, OP_PLACE, OP_THEME, OP_LOOP, OP_WAVE, OP_FORMATION = range(8)
 
 # Object types available to levels: name -> (nature code, depth sizes).
 # Keep in sync with ShapeInfo / ObjFlags in App.Main.s.
@@ -70,8 +70,16 @@ def compile_path(name, p):
     keys = sorted(p.get("keys", []), key=lambda k: k["t"])
     if not keys or keys[0]["t"] != 0:
         raise LevelError(f"path {name}: keys must start at t=0")
-    last = keys[-1]["t"]
     fire = set(p.get("fire", []))
+    # "repeat": N plays the keys N times back to back (fire frames too)
+    reps = p.get("repeat", 1)
+    if not 1 <= reps <= 16:
+        raise LevelError(f"path {name}: repeat must be 1-16")
+    if reps > 1:
+        span = keys[-1]["t"] + 1
+        keys = [dict(k, t=k["t"] + r * span) for r in range(reps) for k in keys]
+        fire = {f + r * span for r in range(reps) for f in fire}
+    last = keys[-1]["t"]
     for f in fire:
         if not 0 <= f <= last:
             raise LevelError(f"path {name}: fire frame {f} outside 0..{last}")
@@ -163,6 +171,21 @@ def encode_event(ev, idx):
         if not -128 <= dx <= 127 or not -32768 <= x <= 32767:
             raise LevelError(f"{where}: dx/x out of range")
         flags = (1 if ev.get("mirror") else 0) | (2 if ev.get("alternate") else 0)
+        if "formation" in ev:
+            # one record per member: x (word), alt offset, delay, mirror, pad
+            form = ev["formation"]
+            if not 1 <= len(form) <= MAX_WAVE:
+                raise LevelError(f"{where}: formation needs 1-{MAX_WAVE} members")
+            out = bytearray([ENEMIES[etype], PATH_INDEX[path], len(form), 0])
+            for i, m in enumerate(form):
+                mx = x + m.get("x", 0)
+                malt = m.get("alt", 0)
+                delay = m.get("delay", 0)
+                mir = 1 if (flags & 1) or ((flags & 2) and i % 2) or m.get("mirror") else 0
+                if not -32768 <= mx <= 32767 or not -128 <= malt <= 127:
+                    raise LevelError(f"{where}: formation member {i} x/alt out of range")
+                out += struct.pack("<hbBBB", mx, malt, u8(delay, f"{where}: delay"), mir, 0)
+            return OP_FORMATION, bytes(out)
         return OP_WAVE, struct.pack("<BBBBbBh", ENEMIES[etype], PATH_INDEX[path],
                                     count, interval, dx, flags, x)
     raise LevelError(f"{where}: unknown op '{op}'")
@@ -215,7 +238,8 @@ def compile_level(src):
 
 def dump(data):
     names = {OP_END: "END", OP_SPEED: "SPEED", OP_AMBIENT: "AMBIENT",
-             OP_PLACE: "PLACE", OP_THEME: "THEME", OP_LOOP: "LOOP", OP_WAVE: "WAVE"}
+             OP_PLACE: "PLACE", OP_THEME: "THEME", OP_LOOP: "LOOP", OP_WAVE: "WAVE",
+             OP_FORMATION: "FORMATION"}
     ver, theme, speed, first, ptab = struct.unpack_from("<BBHHH", data, 4)
     print(f"header: v{ver} theme={theme} speed={speed} first=${first:04X} "
           f"paths=${ptab:04X} size={len(data)}")

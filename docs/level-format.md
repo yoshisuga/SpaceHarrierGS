@@ -123,6 +123,20 @@ defined once at the top level of the JSON and used by `wave` events.
 - **`loop`** is the frame to jump back to after the last one, or `null`
   to remove the enemy when the path ends.
 
+**`repeat`** (optional, 1-16) plays the path's keys that many times back
+to back, fire frames included (the compiler unrolls them).
+
+**Formations**: give a `wave` a `"formation"` list instead of `count` /
+`interval` / `dx`. Each entry is one member: `x` offset (added to the
+wave's `x`), `alt` offset (-128..127, added to the path altitude, clamped
+to 0-255), `delay` (frames after the first; default 0, so all appear
+together) and `mirror`. Compiled as a FORMATION event.
+
+```json
+{ "dist": 3, "op": "wave", "type": "trident", "path": "advance_retreat",
+  "formation": [ { "x": 0, "alt": 25 }, { "x": -14 }, { "x": 14 } ] }
+```
+
 **`wave`** spawns `count` enemies (1-8, as many as there are free enemy
 slots) of `type` on `path`. Member *i* starts `i * interval` frames after
 the first, at x offset `x + i * dx`. `"mirror": true` flips the path left
@@ -196,6 +210,7 @@ it doesn't know by using `len`, so new opcodes don't break older engines.
 | THEME | $04 | 6 | theme, pad |
 | LOOP | $05 | 4 | none |
 | WAVE | $06 | 12 | type, path index, count, interval, dx (signed), flags (bit0 mirror, bit1 alternate), x (signed word) |
+| FORMATION | $07 | 8 + 6n | type, path index, count n, pad, then n x [x (signed word), alt offset (signed byte), delay, mirror, pad] |
 
 **Path table** (at the header's offset): count (word), then one word per
 path giving the path's offset in the file. **Path**: frame count (word),

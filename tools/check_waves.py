@@ -40,8 +40,20 @@ def load(lvl):
         dist, op, ln = struct.unpack_from("<HBB", data, p)
         if op == 6:
             t, path, count, interval, dx, flags, x = struct.unpack_from("<BBBBbBh", data, p + 4)
-            waves.append(dict(dist=dist, type=t, path=path, count=count,
-                              interval=interval, dx=dx, flags=flags, x=x))
+            members = [dict(x=x + i * dx, alt=0, delay=i * interval,
+                            mirror=bool(flags & 1) or (bool(flags & 2) and i % 2 == 1))
+                       for i in range(count)]
+            waves.append(dict(dist=dist, type=t, path=path, count=count, members=members,
+                              desc=f"interval {interval}, x {x}{dx:+d}/member"))
+        elif op == 7:                      # formation: per-member records
+            t, path, count = struct.unpack_from("<BBB", data, p + 4)
+            members = []
+            for i in range(count):
+                mx, malt, delay, mir, _ = struct.unpack_from("<hbBBB", data, p + 8 + 6 * i)
+                members.append(dict(x=mx, alt=malt, delay=delay, mirror=bool(mir)))
+            waves.append(dict(dist=dist, type=t, path=path, count=count, members=members,
+                              desc="formation " + ", ".join(
+                                  f"({m['x']},{m['alt']:+d},d{m['delay']})" for m in members)))
         p += ln
     return paths, waves
 
@@ -68,7 +80,7 @@ def main():
                                "samples": []}
             open_[slot]["samples"].append((f, o))
     inst += open_.values()
-    inst.sort(key=lambda i: i["start"])
+    inst.sort(key=lambda i: (i["start"], i["slot"]))   # same-frame members: slot order = record order
     ended_in_trace = {id(i) for i in inst if i not in open_.values()}
 
     print(f"{len(frames)} frames traced; {len(inst)} enemy appearance(s); "
@@ -81,12 +93,15 @@ def main():
         for m in members:
             m["wave"] = w
         print(f"wave @ dist {w['dist']}: {w['count']} x nature {w['type']:#x}, path {w['path']} "
-              f"({path['n']} frames), interval {w['interval']}, x {w['x']}{w['dx']:+d}/member")
+              f"({path['n']} frames), {w['desc']}")
+        # members appear in start order; match spec members sorted by delay
+        spec = sorted(w["members"], key=lambda m: m["delay"])
         if len(members) < w["count"]:
             fails.append(f"  only {len(members)} of {w['count']} members appeared")
         for i, m in enumerate(members):
             gap = "" if i == 0 else f", {m['start'] - members[i - 1]['start']} frames after previous"
-            mirror = bool(w["flags"] & 1) or (bool(w["flags"] & 2) and i % 2 == 1)
+            ms = spec[i]
+            mirror = ms["mirror"]
             bad = 0
             for kf, (f, o) in enumerate(m["samples"]):
                 idx = kf
@@ -97,17 +112,18 @@ def main():
                         break
                     idx = path["loop"] + (idx - path["n"]) % (path["n"] - path["loop"])
                 sx, salt, sz, _ = path["frames"][idx]
-                want_x = (-sx if mirror else sx) + w["x"] + i * w["dx"]
+                want_x = (-sx if mirror else sx) + ms["x"]
+                want_alt = min(max(salt + ms["alt"], 0), 255)
                 got_x = s16((o["hori"] - f["cx"]) & 0xFFFF)
-                if (got_x, o["alt"], o["z"], o["depth"]) != (want_x, salt, sz, sz >> 4):
+                if (got_x, o["alt"], o["z"], o["depth"]) != (want_x, want_alt, sz, sz >> 4):
                     bad += 1
                     if bad <= 3:
                         fails.append(f"  member {i} path frame {kf}: x/alt/z/depth "
                                      f"{(got_x, o['alt'], o['z'], o['depth'])}, path says "
-                                     f"{(want_x, salt, sz, sz >> 4)}")
-            if i and m["start"] - members[i - 1]["start"] != w["interval"]:
-                fails.append(f"  member {i} started {m['start'] - members[i - 1]['start']} "
-                             f"frames after member {i - 1}, interval is {w['interval']}")
+                                     f"{(want_x, want_alt, sz, sz >> 4)}")
+            if i and m["start"] - members[0]["start"] != ms["delay"] - spec[0]["delay"]:
+                fails.append(f"  member {i} started {m['start'] - members[0]['start']} frames "
+                             f"after the first, expected {ms['delay'] - spec[0]['delay']}")
             if path["loop"] == 0xFFFF and id(m) in ended_in_trace and len(m["samples"]) != path["n"]:
                 fails.append(f"  member {i} visible for {len(m['samples'])} frames, "
                              f"path has {path['n']}")

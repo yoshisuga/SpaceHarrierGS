@@ -426,6 +426,7 @@ _DrawMan    equ    *-3                ; points to the 3-byte JSL operand
             ; TSB dp with A=0 reads each byte and writes it back unchanged;
             ; the write triggers the hardware shadow copy.
             rep    #$30
+            inc    AnimClock          ; sprite animations (every frame)
             jsr    UpdateFPS          ; debug FPS readout (F toggles)
             jsr    WaitVBL            ; sync before revealing new frame
             sep    #$20
@@ -1768,6 +1769,7 @@ LOP_PLACE   equ  3
 LOP_THEME   equ  4
 LOP_LOOP    equ  5
 LOP_WAVE    equ  6
+LOP_FORMATION equ 7
 RESERVED_DEPTH equ $FFFE       ; enemy slot reserved by a wave, not yet visible
 SPEED_MIN   equ  1
 SPEED_MAX   equ  48            ; ground step = speed/2 must stay < 30
@@ -2722,8 +2724,12 @@ RunLevel
             beq    :rlTheme
             cmp    #LOP_WAVE
             beq    :rlWave
+            cmp    #LOP_FORMATION
+            beq    :rlForm
             bra    :rlSkip          ; unknown opcode: skip it by length
 :rlWave     jsr    LevelWave
+            bra    :rlSkip
+:rlForm     jsr    LevelFormation
             bra    :rlSkip
 :rlSpeed    ldal   LEVEL_BASE+4,x
             jsr    SetSpeed
@@ -2973,6 +2979,8 @@ SpawnScenery
 ; stagger the members. type +4, path +5, count +6, interval +7, dx +8,
 ; flags +9, x +10.
 LevelWave
+            stz    _wvForm
+LevelWaveCommon
             rep    #$30
             stx    _wvEvt
             ldal   LEVEL_BASE+10    ; path table offset
@@ -3020,14 +3028,89 @@ LevelWave
             sta    _wvFlags
             ldal   LEVEL_BASE+10,x  ; x (signed word)
             sta    _wvX
+            lda    _wvForm
+            BNEL   :lwForm
+            ; Classic wave: member i starts i*interval frames after the
+            ; first, at x + i*dx
             lda    #1
             sta    _wvDelay         ; first member appears next frame
             stz    _wvMember
-:lwMember   ; find a free enemy slot (inactive and not reserved)
+            stz    _wvAltOfs
+:lwMember   ; mirror: all members (bit 0), or odd members (bit 1)
+            lda    _wvFlags
+            and    #$0001
+            bne    :lwMir
+            lda    _wvFlags
+            and    #$0002
+            beq    :lwMir           ; A = 0: not mirrored
+            lda    _wvMember
+            and    #$0001
+:lwMir      sta    _wvMir
+            jsr    ReserveEnemy
+            bcs    :lwRts           ; no free slot: remaining members dropped
+            lda    _wvDelay
+            clc
+            adc    _wvInterval
+            sta    _wvDelay
+            lda    _wvX
+            clc
+            adc    _wvDx
+            sta    _wvX
+            inc    _wvMember
+            lda    _wvMember
+            cmp    _wvCount
+            bcc    :lwMember
+:lwRts      rts
+            ; Formation: one 6-byte record per member at +8:
+            ; x (word), alt offset (signed byte), delay, mirror, pad
+:lwForm     lda    _wvEvt
+            clc
+            adc    #8
+            sta    _wvRec
+            stz    _wvMember
+:lwFMember  ldx    _wvRec
+            ldal   LEVEL_BASE,x     ; x
+            sta    _wvX
+            ldal   LEVEL_BASE+2,x   ; alt offset (signed byte)
+            and    #$00FF
+            cmp    #$80
+            bcc    :lwFAlt
+            ora    #$FF00
+:lwFAlt     sta    _wvAltOfs
+            ldal   LEVEL_BASE+3,x   ; delay
+            and    #$00FF
+            inc                     ; appears delay+1 frames after the event
+            sta    _wvDelay
+            ldal   LEVEL_BASE+4,x   ; mirror
+            and    #$00FF
+            sta    _wvMir
+            jsr    ReserveEnemy
+            bcs    :lwRts
+            lda    _wvRec
+            clc
+            adc    #6
+            sta    _wvRec
+            inc    _wvMember
+            lda    _wvMember
+            cmp    _wvCount
+            bcc    :lwFMember
+            rts
+
+; LevelFormation — FORMATION event (X = event offset): like WAVE, but each
+; member's x, altitude offset, start delay and mirroring come from a table
+LevelFormation
+            lda    #1
+            sta    _wvForm
+            jmp    LevelWaveCommon
+
+; ReserveEnemy — reserve a free enemy slot for a wave member (hidden until
+; its start frame). In: _wvType, _wvPath, _wvX, _wvAltOfs, _wvDelay, _wvMir.
+; Out: carry set = no free slot.
+ReserveEnemy
             ldx    #ENEMY_START*OBJ_SIZE
-:lwFind     lda    ObjArray+S_Profondeur,x
+:reFind     lda    ObjArray+S_Profondeur,x
             cmp    #$FFFF
-            bne    :lwBusy
+            bne    :reBusy
             txa
             sec
             sbc    #ENEMY_START*OBJ_SIZE
@@ -3035,17 +3118,18 @@ LevelWave
             lsr
             tay
             lda    EnPath,y
-            beq    :lwGot
-:lwBusy     txa
+            beq    :reGot
+:reBusy     txa
             clc
             adc    #OBJ_SIZE
             tax
             cpx    #BULLET_START*OBJ_SIZE
-            bcc    :lwFind
-:lwRts      rts                     ; no free slot: remaining members dropped
-:lwGot      lda    _wvType
+            bcc    :reFind
+            sec
+            rts
+:reGot      lda    _wvType
             sta    ObjArray+S_Nature,x
-            lda    #RESERVED_DEPTH  ; hidden until its start frame
+            lda    #RESERVED_DEPTH
             sta    ObjArray+S_Profondeur,x
             stz    ObjArray+S_Altitude,x
             lda    Coordonnee_X
@@ -3058,29 +3142,11 @@ LevelWave
             sta    EnDelay,y
             lda    _wvX
             sta    EnXOfs,y
-            ; mirror: all members (bit 0), or odd members (bit 1)
-            lda    _wvFlags
-            and    #$0001
-            bne    :lwMir
-            lda    _wvFlags
-            and    #$0002
-            beq    :lwMir           ; A = 0: not mirrored
-            lda    _wvMember
-            and    #$0001
-:lwMir      sta    EnMirror,y
-            ; next member
-            lda    _wvDelay
+            lda    _wvAltOfs
+            sta    EnAltOfs,y
+            lda    _wvMir
+            sta    EnMirror,y
             clc
-            adc    _wvInterval
-            sta    _wvDelay
-            lda    _wvX
-            clc
-            adc    _wvDx
-            sta    _wvX
-            inc    _wvMember
-            lda    _wvMember
-            cmp    _wvCount
-            BCCL   :lwMember
             rts
 
 ; WaveEnemy — move one wave enemy along its path. Y = En* word index,
@@ -3122,7 +3188,14 @@ WaveEnemy
             sta    _wvFire
             ldal   LEVEL_BASE+1,x   ; alt
             and    #$00FF
-            sta    _wvAlt
+            clc
+            adc    EnAltOfs,y       ; member's altitude offset (formations)
+            bpl    :weAltLo
+            lda    #0
+:weAltLo    cmp    #256
+            bcc    :weAltOk
+            lda    #255
+:weAltOk    sta    _wvAlt
             ldal   LEVEL_BASE+2,x   ; z
             and    #$00FF
             sta    _wvZ
@@ -3184,6 +3257,10 @@ _wvFrame    ds     2
 _wvAlt      ds     2
 _wvZ        ds     2
 _wvFire     ds     2
+_wvForm     ds     2
+_wvRec      ds     2
+_wvAltOfs   ds     2
+_wvMir      ds     2
 
 ; NatToIdx2 — A = nature code → A = type index * 2 (ShapeInfo/ObjFlags order)
 ;   natures 0-2 → index 0-2;  $81+ → index 3+
@@ -4297,13 +4374,17 @@ Print_Shape
             lda    ShapeInfo+4,y    ; animSpeed (low byte)
             sta    _siSpeed
 
-            ; Clamp depth to maxDepth
-            lda    ObjArray+S_Profondeur,x
-            cmp    _siMaxAnim
-            and    #$00FF           ; compare was against maxDepth (low byte)
-            bcc    :psDepthOk
+            ; Clamp depth to maxDepth-1. Compare against maxDepth (low byte)
+            ; only: the old code compared against the whole word
+            ; (numAnim*256 + maxDepth), so animated types (tridents, numAnim 4)
+            ; were never clamped and far tridents drew robot shapes.
             lda    _siMaxAnim
             and    #$00FF
+            sta    _siMaxD
+            lda    ObjArray+S_Profondeur,x
+            cmp    _siMaxD
+            bcc    :psDepthOk
+            lda    _siMaxD
             dec                     ; clamp to maxDepth-1
 :psDepthOk  sta    _siDepth
 
@@ -4318,7 +4399,7 @@ Print_Shape
             bne    :psEBScale
             ; depth 0: ping-pong rotation (0,1,2,3,4,5,4,3,2,1)
             stx    _siTemp          ; save obj slot
-            lda    FrameTimer
+            lda    AnimClock 
             and    #$00FF
 :psEBMod    cmp    #10
             bcc    :psEBModOk
@@ -4352,15 +4433,15 @@ Print_Shape
 
             ; Ping-pong with delay: table-driven
             ; Sequence: 0,1,2,3,3,3,2,1  (period=8, hold 3 extra at peak)
-            ; Index = (FrameTimer >> speed) % PingPongLen
-            lda    FrameTimer
+            ; Index = (AnimClock >> speed) % PingPongLen
+            lda    AnimClock 
             ldy    _siSpeed
             and    #$00FF
 :psShiftSpd dey
             beq    :psShifted
             lsr
             bra    :psShiftSpd
-:psShifted  ; A = FrameTimer >> speed
+:psShifted  ; A = AnimClock >> speed
             ; Modulo PingPongLen
 :psMod      cmp    #PINGPONG_LEN
             bcc    :psModDone
@@ -4714,6 +4795,7 @@ _screenRow  ds  2
 _tempAlt    ds  2
 _siIdx      ds  2               ; ShapeInfo index temp
 _siFlags    ds  2               ; ObjFlags of the object being drawn
+_siMaxD     ds  2               ; maxDepth of the object being drawn
 _plTmp      ds  2               ; player collision temp
 _siBase     ds  2               ; ShapeInfo: baseShape
 _siMaxAnim  ds  2               ; ShapeInfo: maxDepth (low) | numAnim (high)
@@ -6106,6 +6188,8 @@ HarrierRow  ds    2
 HarrierCol  ds    2
 Shape_Man   ds    2
 FrameTimer  ds    2
+AnimClock   ds    2                  ; +1 per frame; drives sprite animations
+                                     ; (FrameTimer only runs while walking)
 QuitFlag    ds    2
 Ligne_Damier da   $C5-$3C           ; horizon line (same as FTA)
 Coordonnee_X da   0                 ; horizontal scroll position
@@ -6200,6 +6284,7 @@ EnFrame     ds     NUM_ENEMY_SLOTS*2   ; next path frame
 EnDelay     ds     NUM_ENEMY_SLOTS*2   ; frames before it appears
 EnXOfs      ds     NUM_ENEMY_SLOTS*2   ; member x offset
 EnMirror    ds     NUM_ENEMY_SLOTS*2   ; 1 = path flipped left/right
+EnAltOfs    ds     NUM_ENEMY_SLOTS*2   ; member altitude offset (formations)
 
 ; Boss position history ring buffer — segments trail the head
 BOSS_HIST_SIZE equ 64                   ; frames of history (must be power of 2)

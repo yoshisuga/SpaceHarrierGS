@@ -1,0 +1,27 @@
+{
+  "name": "Formation test: trident triangle advances, opens up and fires, retreats; twice",
+  "theme": 0,
+  "speed": 16,
+  "probe_steps": [1, 6, 12, 18, 22, 26, 34, 44, 54, 60, 66, 74],
+  "probe_trace": true,
+  "probe_frames": 100,
+  "probe_invincible": true,
+  "check_waves": true,
+  "paths": {
+    "advance_retreat": {
+      "keys": [ { "t": 0,  "x": 0, "alt": 40, "depth": 10 },
+                { "t": 12, "x": 0, "alt": 40, "depth": 0 },
+                { "t": 24, "x": 0, "alt": 40, "depth": 0 },
+                { "t": 36, "x": 0, "alt": 40, "depth": 10 } ],
+      "fire": [14],
+      "repeat": 2
+    }
+  },
+  "events": [
+    { "dist": 3, "op": "wave", "type": "trident", "path": "advance_retreat",
+      "formation": [ { "x": 0,   "alt": 25 },
+                     { "x": -14, "alt": 0 },
+                     { "x": 14,  "alt": 0 } ] },
+    { "dist": 400, "op": "end" }
+  ]
+}
