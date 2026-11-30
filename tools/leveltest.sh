@@ -12,6 +12,9 @@
 #    snapshots each listed LevelStep and logs the object table shown.
 # 3. Runs tools/check_level_shots.py: expected vs actual sprite boxes,
 #    annotated images and a report in .mametest/levelcheck/.
+# 4. If the level has "expect": "hit"/"miss" on place events, runs
+#    tools/check_collisions.py. "probe_harrier" in the JSON moves the
+#    Harrier at given steps (test only; the compiler ignores it).
 set -e
 cd "$(dirname "$0")/.."
 ROOT="$(pwd)"
@@ -29,10 +32,24 @@ mkdir -p build/lt && cp build/LT.LVL "build/lt/L1.LVL#060000"
 ./cadius ADDFILE "$DISK" /s/LEVELS "$ROOT/build/lt/L1.LVL#060000" >/dev/null
 
 PROBE_SYMS=$(python3 tools/syms.py MAINSEG_Output.txt Decalage_Y Shape_Hauteur \
-    ObjArray ObjZ LevelStep Ligne_Damier Coordonnee_X HarrierRow HarrierCol)
-export PROBE_SYMS PROBE_STEPS="$STEPS" PROBE_LOG="$OUT/levelprobe.jsonl"
+    ObjArray ObjZ LevelStep Ligne_Damier Coordonnee_X HarrierRow HarrierCol \
+    PlayerDead Shape_Largeur _dsJSL _Nbr_Shape _Colonne_Shape _screenRow \
+    _Exploreur _Profondeur _siFlags _plTmp)
+# Optional test-only Harrier moves: "probe_harrier": [{"step","col","row"}]
+PROBE_HARRIER=$(python3 -c 'import json,sys
+d=json.load(open(sys.argv[1]))
+print(";".join("%d:%d:%d" % (m["step"], m["col"], m["row"]) for m in d.get("probe_harrier", [])))' "$LEVEL")
+export PROBE_SYMS PROBE_HARRIER PROBE_STEPS="$STEPS" PROBE_LOG="$OUT/levelprobe.jsonl"
 export MAME_LUA="$ROOT/tools/mame_levelprobe.lua"
 tools/mame_snap.sh 0 "$DISK"
 
+status=0
 python3 tools/check_level_shots.py "$OUT/levelprobe.jsonl" "$OUT/snap/apple2gs" \
-    "$OUT/levelcheck"
+    "$OUT/levelcheck" || status=1
+# Collision expectations ("expect": "hit"/"miss" on place events)
+if grep -q '"expect"' "$LEVEL"; then
+    echo
+    echo "== Collisions =="
+    python3 tools/check_collisions.py "$LEVEL" "$OUT/levelprobe.jsonl" || status=1
+fi
+exit $status

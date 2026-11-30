@@ -57,7 +57,9 @@ def expected_box(obj, shot, decal, frames, hauteur):
     scale = decal[depth]
     delta = s16((obj["hori"] - shot["cx"]) & 0xFFFF)
     proj = min(abs(delta), 255) * scale // 16
-    col = (-proj if delta < 0 else proj) + 0x40
+    _, nlgn, ncol = frames[label][dclamp]
+    # x is the object's centre: left edge = projected point - width/2
+    col = (-proj if delta < 0 else proj) + 0x40 - (ncol >> 1)
     if not (col >= -32 and col < 0x80):
         return None
     alt = obj["alt"] & 0xFF
@@ -65,7 +67,6 @@ def expected_box(obj, shot, decal, frames, hauteur):
     row = (shot["ligne"] + scale - hauteur[shape] - altoff) & 0xFF
     if row >= 200:
         return None
-    _, nlgn, ncol = frames[label][dclamp]
     return {"name": name, "shape": shape, "col": col, "row": row,
             "w": ncol, "h": nlgn, "hauteur": hauteur[shape]}
 
@@ -176,8 +177,23 @@ def main():
             report.append(f"background reference: snapshot {clean[0]['index']:04d} "
                           f"(step {clean[0]['step']}, no scenery)")
         else:
-            statics[key] = static_background([images[s["index"]] for s in group]) \
-                if len(group) >= 3 else {}
+            # No clean frame at this horizon: reuse a clean frame with the
+            # same camera x, shifted vertically (mountains are drawn relative
+            # to the horizon, Ligne_Damier); else the per-pixel majority.
+            ref = next((s for s in shots if s["cx"] == key[0] and
+                        not any(o["nature"] in SCENERY for o in s["objs"])), None)
+            if ref:
+                dy = key[1] - ref["ligne"]
+                px = images[ref["index"]].load()
+                statics[key] = {(x, y): px[x, y - dy]
+                                for y in range(BORDER_Y, BORDER_Y + 200)
+                                if BORDER_Y <= y - dy < BORDER_Y + 200
+                                for x in range(BORDER_X, BORDER_X + 4 * PLAY_BYTES)}
+                report.append(f"background for horizon {key[1]}: snapshot "
+                              f"{ref['index']:04d} shifted {dy:+d} rows")
+            else:
+                statics[key] = static_background([images[s["index"]] for s in group]) \
+                    if len(group) >= 3 else {}
     unchecked = 0
 
     for shot in shots:

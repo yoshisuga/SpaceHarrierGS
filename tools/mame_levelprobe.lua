@@ -13,6 +13,12 @@
 --      PROBE_STEPS "4,8,12"       LevelStep values to capture
 --      PROBE_LOG   path of the JSON-lines log to write
 --      PROBE_TIMEOUT emulated seconds before giving up (default 400)
+--      PROBE_HARRIER "step:col:row;..." (optional) put the Harrier at col/row
+--                    once LevelStep reaches step (the test can't move the
+--                    mouse; with no mouse input the position sticks)
+--
+-- Also logs {"type":"hit"} with the object table whenever PlayerDead goes
+-- 0 -> non-zero, and snapshots the frame in which the hit happened.
 
 local syms = {}
 for k, v in string.gmatch(os.getenv("PROBE_SYMS") or "", "([%w_]+)=(%x+)") do
@@ -23,6 +29,12 @@ for s in string.gmatch(os.getenv("PROBE_STEPS") or "", "%d+") do
   steps[#steps + 1] = tonumber(s); want[tonumber(s)] = true
 end
 local timeout = tonumber(os.getenv("PROBE_TIMEOUT") or "400")
+local moves = {}
+for st, c, r in string.gmatch(os.getenv("PROBE_HARRIER") or "", "(%d+):(%d+):(%d+)") do
+  moves[#moves + 1] = { step = tonumber(st), col = tonumber(c), row = tonumber(r) }
+end
+local nfile = 0          -- MAME numbers snapshots 0000, 0001, ... in order
+local wasDead, hitPending, wasDrawing = false, nil, false
 local log = assert(io.open(os.getenv("PROBE_LOG"), "w"))
 
 local sig = { 56, 44, 34, 28, 22, 18, 15, 12, 10, 8, 6, 5, 4, 3, 2, 1 }
@@ -62,10 +74,11 @@ local function state()
     end
   end
   return {
+    dead = w("PlayerDead") ~= 0,
     step = w("LevelStep"),
     json = string.format(
-      '"step":%d,"cx":%d,"ligne":%d,"hrow":%d,"hcol":%d,"objs":[%s]',
-      w("LevelStep"), w("Coordonnee_X"), w("Ligne_Damier"),
+      '"step":%d,"dead":%d,"cx":%d,"ligne":%d,"hrow":%d,"hcol":%d,"objs":[%s]',
+      w("LevelStep"), w("PlayerDead"), w("Coordonnee_X"), w("Ligne_Damier"),
       w("HarrierRow"), w("HarrierCol"), table.concat(objs, ","))
   }
 end
@@ -80,6 +93,43 @@ sub = emu.add_machine_frame_notifier(function()
   local now = manager.machine.time.seconds
   if now > timeout then
     manager.machine.video:snapshot()   -- show what was on screen
+    -- Crash diagnostics (all plain RAM: no I/O reads)
+    local cpu = manager.machine.devices[":maincpu"]
+    local s = cpu.state["S"] and cpu.state["S"].value or 0
+    local t = {}
+    for i = 1, 24 do t[#t + 1] = string.format("%02X", sp:read_u8((s + i) & 0xFFFF)) end
+    print(string.format("PROBE CPU PC=%06X S=%04X stack: %s",
+      cpu.state["PC"] and cpu.state["PC"].value or 0, s, table.concat(t, " ")))
+    for sh = 24, 100, 1 do
+      local a = 0x44F100 + sh * 4
+      if sp:read_u8(a) ~= 0x5C or sp:read_u8(a + 3) < 0x49 or sp:read_u8(a + 3) > 0x50 then
+        print(string.format("PROBE TABLE_ROUT[%d] at %06X looks bad: %02X %02X %02X %02X",
+          sh, a, sp:read_u8(a), sp:read_u8(a + 1), sp:read_u8(a + 2), sp:read_u8(a + 3)))
+      end
+    end
+    -- Print_Shape working variables at the moment it stopped
+    if base then
+      local names = { "_Nbr_Shape", "_Colonne_Shape", "_screenRow", "_Exploreur",
+                      "_Profondeur", "_siFlags", "_plTmp" }
+      local v = {}
+      for _, n in ipairs(names) do
+        if syms[n] then v[#v + 1] = string.format("%s=%04X", n, w(n)) end
+      end
+      if syms._dsJSL then
+        v[#v + 1] = string.format("JSL target=%02X%02X%02X", sp:read_u8(base + syms._dsJSL + 3),
+          sp:read_u8(base + syms._dsJSL + 2), sp:read_u8(base + syms._dsJSL + 1))
+      end
+      print("PROBE vars " .. table.concat(v, " "))
+    end
+    -- Old program stack (S was $17F8 at the BRK): bank 0 RAM, safe to read
+    local st = {}
+    for i = 0x17F9, 0x1818 do st[#st + 1] = string.format("%02X", sp:read_u8(i)) end
+    print("PROBE stack $17F9: " .. table.concat(st, " "))
+    if base and syms.Shape_Largeur then
+      local wl = {}
+      for sh = 24, 100 do wl[#wl + 1] = sp:read_u8(base + syms.Shape_Largeur + sh) end
+      print("PROBE Shape_Largeur[24..100]: " .. table.concat(wl, ","))
+    end
     return finish(string.format("PROBE TIMEOUT at %.0fs: base=%s, %d/%d snapshots, last step=%s",
       now, base and string.format("$%06X", base) or "not found", nshot, #steps,
       base and tostring(w("LevelStep")) or "?"))
@@ -94,19 +144,96 @@ sub = emu.add_machine_frame_notifier(function()
     for i = 0, 255 do h[#h + 1] = sp:read_u8(base + syms.Shape_Hauteur + i) end
     log:write('{"type":"meta","shape_hauteur":[' .. table.concat(h, ",") .. "]}\n")
     print(string.format("PROBE segment base $%06X", base))
+    -- PROBE_WATCH="lo-hi" (offsets from ObjArray, hex): log the PC of every
+    -- write into that range (debug aid for memory corruption)
+    local wl, wh = string.match(os.getenv("PROBE_WATCH") or "", "(%x+)-(%x+)")
+    if wl then
+      local a0 = base + syms.ObjArray + tonumber(wl, 16)
+      local a1 = base + syms.ObjArray + tonumber(wh, 16)
+      local cpu = manager.machine.devices[":maincpu"]
+      local seen = {}
+      watchTap = sp:install_write_tap(a0, a1, "probewatch", function(offset, data, mask)
+        local pc = cpu.state["PC"].value
+        local key = string.format("%06X", pc)
+        if not seen[key] then
+          seen[key] = true
+          print(string.format("PROBE write @%06X (ObjArray+%X) data=%04X by PC=%06X (seg+%04X) step=%d",
+            offset, offset - base - syms.ObjArray, data, pc, (pc - base) & 0xFFFF, w("LevelStep")))
+        end
+      end)
+    end
   end
-  if (sp:read_u8(0xE1C035) & 0x1C) == 0 then return end   -- not drawing
+  local drawing = (sp:read_u8(0xE1C035) & 0x1C) ~= 0
+  local starting = drawing and not wasDrawing   -- a new frame began drawing
+  wasDrawing = drawing
+  if not drawing then return end
   local st = state()
   local k = st.step
+  -- PROBE_RAW=N: print raw scenery slots (0-7) + Z for each frame up to step N
+  if os.getenv("PROBE_RAW") and k <= tonumber(os.getenv("PROBE_RAW")) and k ~= lastRaw then
+    lastRaw = k
+    local r = {}
+    for slot = 0, 7 do
+      local o = slot * 8
+      r[#r + 1] = string.format("%d:[%04X %04X %04X %04X z%04X]", slot,
+        w("ObjArray", o), w("ObjArray", o + 2), w("ObjArray", o + 4), w("ObjArray", o + 6), w("ObjZ", o))
+    end
+    print(string.format("PROBE raw step %d: %s", k, table.concat(r, " ")))
+  end
+
+  -- Scripted Harrier position (applied once per entry)
+  for _, m in ipairs(moves) do
+    if not m.done and k >= m.step and not st.dead then
+      sp:write_u16(base + syms.HarrierCol, m.col)
+      sp:write_u16(base + syms.HarrierRow, m.row)
+      m.done = true
+      print(string.format("PROBE harrier -> col %d row %d at step %d", m.col, m.row, k))
+    end
+  end
+
+  -- Player hit: log the state of the frame it happened in; snapshot it once
+  -- the next frame starts drawing (the display then shows the hit frame).
+  if hitPending and starting then
+    manager.machine.video:snapshot()
+    log:write(string.format('{"type":"hitshot","index":%d,"step":%d}\n', nfile, hitPending))
+    nfile = nfile + 1
+    hitPending = nil
+    if nshot == #steps then
+      log:write(string.format('{"type":"done","step":%d}\n', k))
+      return finish()
+    end
+  end
+  if st.dead and not wasDead then
+    log:write(string.format('{"type":"hit",%s}\n', st.json))
+    log:flush()
+    print(string.format("PROBE player hit at step %d", k))
+    hitPending = k
+  end
+  wasDead = st.dead
+
   saved[k] = st
   local prev = k - 1
-  if want[prev] and saved[prev] and not shot[prev] then
+  if want[prev] and saved[prev] and not shot[prev] and saved[prev].dead then
+    -- player was dead in that frame: nothing to compare, don't wait for it
+    shot[prev] = true
+    nshot = nshot + 1
+    log:write(string.format('{"type":"skipped","step":%d,"reason":"player dead"}\n', prev))
+    print(string.format("PROBE step %d skipped (player dead)", prev))
+    if nshot == #steps and not hitPending then
+      log:write(string.format('{"type":"done","step":%d}\n', k))
+      return finish()
+    end
+  elseif want[prev] and saved[prev] and not shot[prev] then
     manager.machine.video:snapshot()
     shot[prev] = true
-    log:write(string.format('{"type":"shot","index":%d,%s}\n', nshot, saved[prev].json))
+    log:write(string.format('{"type":"shot","index":%d,%s}\n', nfile, saved[prev].json))
     log:flush()
-    print(string.format("PROBE snapshot %d = step %d", nshot, prev))
+    print(string.format("PROBE snapshot %d = step %d", nfile, prev))
+    nfile = nfile + 1
     nshot = nshot + 1
-    if nshot == #steps then return finish() end
+    if nshot == #steps and not hitPending then
+      log:write(string.format('{"type":"done","step":%d}\n', k))
+      return finish()
+    end
   end
 end)

@@ -1,0 +1,41 @@
+{
+  "name": "Collision test: player vs scenery (hit and miss cases)",
+  "theme": 0,
+  "speed": 16,
+  "probe_harrier": [
+    { "step": 0,   "col": 60, "row": 140 },
+    { "step": 100, "col": 60, "row": 40 },
+    { "step": 125, "col": 60, "row": 140 },
+    { "step": 140, "col": 60, "row": 10 },
+    { "step": 170, "col": 60, "row": 140 }
+  ],
+  "events": [
+    { "dist": 2,   "op": "place", "type": "tree", "x": 0,   "expect": "hit",
+      "why": "head-on, Harrier on the ground" },
+
+    { "dist": 30,  "op": "place", "type": "tree", "x": -16, "expect": "miss",
+      "why": "gap between two trees" },
+    { "dist": 30,  "op": "place", "type": "tree", "x": 16,  "expect": "miss",
+      "why": "gap between two trees" },
+
+    { "dist": 55,  "op": "place", "type": "tree", "x": 12,  "expect": "miss",
+      "why": "tree passes beside the Harrier" },
+
+    { "dist": 80,  "op": "place", "type": "rock", "x": 0, "alt": 64, "expect": "miss",
+      "why": "rock passes overhead" },
+
+    { "dist": 105, "op": "place", "type": "rock", "x": 0, "alt": 64, "expect": "hit",
+      "why": "Harrier raised to the rock's height" },
+
+    { "dist": 130, "op": "place", "type": "bush", "x": 0,   "expect": "miss",
+      "why": "bushes are not solid" },
+
+    { "dist": 150, "op": "place", "type": "tree", "x": 0,   "expect": "miss",
+      "why": "Harrier flying high over the tree" },
+
+    { "dist": 175, "op": "place", "type": "tree", "x": 6,   "expect": "hit",
+      "why": "tree edge just overlaps the Harrier body" },
+
+    { "dist": 205, "op": "end" }
+  ]
+}
