@@ -268,8 +268,36 @@ Taille          equ  16
             stal   $E1C035
             rep    #$20
 
-            ; Clear play area (invisible — shadow inhibited)
-            jsr    ClearScreen
+            ; Clear only what needs it (invisible — shadow inhibited):
+            ; - sky/mountain rows from the highest row drawn last frame
+            ;   down to the horizon (rows above it are still blank);
+            ; - rows below the 60-row checkerboard.
+            ; The checkerboard overwrites its own rows completely.
+            lda    Ligne_Damier
+            sec
+            sbc    LastDirtyTop
+            tay                       ; rows LastDirtyTop..horizon-1
+            lda    LastDirtyTop
+            jsr    ClearRows
+            lda    Ligne_Damier
+            clc
+            adc    #60                ; first row below the checkerboard
+            cmp    #200
+            bcs    :noBotClr
+            sta    _crTmp2
+            lda    #200
+            sec
+            sbc    _crTmp2
+            tay
+            lda    _crTmp2
+            jsr    ClearRows
+:noBotClr
+            ; This frame's highest drawn row starts at the mountain top
+            ; (Print_Shape, the Harrier and the FPS readout lower it)
+            lda    Ligne_Damier
+            sec
+            sbc    #14
+            sta    DirtyTop
 
             ; Set up SCBs: checker palette banding + sky gradient
             jsr    SetupDamierSCB
@@ -337,6 +365,10 @@ Taille          equ  16
 
             ; Draw Harrier at current position
             lda    HarrierRow
+            cmp    DirtyTop
+            bcs    :hDirtyOk
+            sta    DirtyTop
+:hDirtyOk   lda    HarrierRow
             asl
             tax
             lda    TBA,x
@@ -360,7 +392,15 @@ _DrawMan    equ    *-3                ; points to the 3-byte JSL operand
             lda    #$00
             stal   $E1C035            ; re-enable shadowing
             rep    #$20
-            jsr    TSBScreen          ; copy aux → display
+            ; Copy rows that changed: from the highest row drawn this frame
+            ; or last frame (last frame's sprites were cleared this frame)
+            lda    DirtyTop
+            cmp    LastDirtyTop
+            bcc    :tsbFrom
+            lda    LastDirtyTop
+:tsbFrom    jsr    TSBRows            ; copy aux → display
+            lda    DirtyTop
+            sta    LastDirtyTop
 
             ; Hit flash: show red border while timer active
             lda    HitFlashTimer
@@ -520,7 +560,8 @@ DoQuit      jsr    SHR_Off
 ; buffer (bank $01) after everything else, before TSBScreen copies it.
 ; =====================================================================
 FPS_WINDOW  equ    120               ; ticks per measurement (2 s)
-FPS_OFFSET  equ    3*160+4           ; screen row 3, byte column 4
+FPS_ROW     equ    3
+FPS_OFFSET  equ    FPS_ROW*160+4     ; screen row 3, byte column 4
 
 UpdateFPS
             rep    #$30
@@ -575,9 +616,38 @@ UpdateFPS
             lda    _fpsNow
             sta    _fpsStart
 :ufDraw     lda    ShowFPS
-            beq    :ufRts
-            jsr    DrawFPS
+            beq    :ufOff
+            jsr    DrawFPS           ; every frame (rows may have been cleared)
+            lda    FpsTenths
+            cmp    _fpsShown
+            beq    :ufRts            ; display already shows this value
+            sta    _fpsShown
+            bra    :ufDirty
+:ufOff      lda    _fpsShown
+            cmp    #$FFFF
+            beq    :ufRts            ; already erased
+            lda    #$FFFF
+            sta    _fpsShown
+            jsr    BlankFPS
+:ufDirty    lda    #FPS_ROW          ; make sure its rows get copied
+            cmp    DirtyTop
+            bcs    :ufRts
+            sta    DirtyTop
 :ufRts      rts
+
+; BlankFPS — erase the four glyph cells
+BlankFPS
+            ldx    #FPS_OFFSET
+            ldy    #4
+:bfLoop     phy
+            lda    #11
+            jsr    DrawGlyph
+            ply
+            inx
+            inx
+            dey
+            bne    :bfLoop
+            rts
 
 ; DrawFPS — draw FpsTenths as "NN.N" (leading zero suppressed)
 DrawFPS
@@ -594,9 +664,10 @@ DrawFPS
             jsr    Div16             ; _dvN = tens, _dvR = ones (divisor still 10)
             ldx    #FPS_OFFSET
             lda    _dvN
-            beq    :dfNoTens         ; suppress a leading zero
-            jsr    DrawGlyph
-:dfNoTens   inx
+            bne    :dfTens
+            lda    #11               ; leading zero: blank glyph
+:dfTens     jsr    DrawGlyph
+            inx
             inx
             lda    _dvR
             jsr    DrawGlyph         ; ones
@@ -665,8 +736,15 @@ FpsFont
             hex    11101010111010101110 ; '8'
             hex    11101010111000101110 ; '9'
             hex    00000000000000000100 ; '.'
+            hex    00000000000000000000 ; blank
 
 ShowFPS     da     1                 ; 1 = show FPS readout (F toggles)
+_fpsShown   da     $FFFE             ; value last drawn ($FFFF = erased)
+DirtyTop    da     0                 ; highest row drawn this frame
+LastDirtyTop da    0                 ; ... last frame (0: first frame copies all)
+_crDP       ds     2
+_crTmp      ds     2
+_crTmp2     ds     2
 FpsTenths   da     0                 ; last measured fps * 10
 _fpsNow     ds     2
 _fpsStart   ds     2
@@ -795,14 +873,24 @@ _sbTmp      ds     32
 ; Temporary — will be replaced by FTA's compiled Clear_Rout
 ; =====================================================================
 ClearScreen
-            ; Clear play area (128 bytes/row × 200 rows) via DP trick
+            lda    #0                 ; whole play area: rows 0-199
+            ldy    #200
+; ClearRows — clear play-area rows. A = first row (0-199), Y = row count
+ClearRows
+            cpy    #0
+            bne    :crGo
+            rts
+:crGo       asl
+            tax
+            lda    TBA,x              ; shadow-buffer address of first row
+            sta    _crDP
             ldal   $E1C068
             ora    #$30               ; enable RAMRD+RAMWRT
             stal   $E1C068
 
-            lda    #$2000             ; SHR screen base
+            lda    _crDP
             tcd                       ; DP = first row
-            ldx    #200               ; all 200 rows
+            tyx                       ; X = rows to clear
 
 :row        stz    $00
             stz    $02
@@ -892,14 +980,26 @@ ClearScreen
 ; This makes the frame visible on the display.
 ; =====================================================================
 TSBScreen
+            lda    #0                 ; whole play area
+; TSBRows — copy rows A..199 to the display (rows above are unchanged)
+TSBRows
+            sta    _crTmp
+            asl
+            tax
+            lda    TBA,x
+            sta    _crDP
+            lda    #200
+            sec
+            sbc    _crTmp
+            sta    _crTmp             ; rows to copy
             ldal   $E1C068
             ora    #$30               ; enable RAMRD+RAMWRT
             stal   $E1C068
 
-            lda    #$2000             ; SHR screen base
+            lda    _crDP
             tcd
+            ldx    _crTmp
             lda    #0                 ; A=0: TSB won't change data
-            ldx    #200               ; all 200 rows
 
 :trow       tsb    $00
             tsb    $02
@@ -3905,6 +4005,10 @@ Print_Shape
 :plhKeep
 :noPlHit
             ldx    _screenRow      ; restore screen row into X
+            cpx    DirtyTop        ; track the highest row drawn this frame
+            bcs    :dtOk
+            stx    DirtyTop
+:dtOk
             lda    _Nbr_Shape      ; A = shape number
             ldy    _Colonne_Shape  ; Y = column (byte offset)
             jsr    Draw_Shape

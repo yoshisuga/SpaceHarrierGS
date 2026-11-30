@@ -305,3 +305,24 @@ The game runs at approximately 15–20 fps. Every cycle saved in the compiled sp
 6. **Minimized transparency overhead**: Auto-mask only emits AND/ORA when needed. Fully opaque bytes skip the read-modify-write and just do `LDA # / STA`. Fully transparent bytes emit nothing at all.
 
 7. **Single dispatch table**: All compiled sprites (checkerboard, mountain, Harrier, 200+ object shapes) share one JML table, so dispatching any shape is the same 3-instruction sequence regardless of type.
+
+## Dirty-Row Clear and Copy (2026-11)
+
+`ClearScreen` and `TSBScreen` used to process all 200 rows every frame,
+about two thirds of the fixed per-frame cost. Most of the sky is untouched
+most of the time, so the game loop now tracks `DirtyTop`, the highest row
+drawn this frame. It starts at the mountain top; `Print_Shape`, the
+Harrier and the FPS readout lower it.
+
+- **Clear** (`ClearRows`): only rows `LastDirtyTop .. horizon-1` (sky and
+  mountains dirtied last frame) and the rows below the 60-row
+  checkerboard. Sky rows above `LastDirtyTop` are still blank in the shadow
+  buffer, and the checkerboard overwrites its own rows completely.
+- **Copy** (`TSBRows`): only rows `min(DirtyTop, LastDirtyTop) .. 199`.
+  Rows above that are identical on the display already. Last frame's
+  sprite rows are included because they were cleared this frame.
+- The FPS readout redraws itself every frame and only marks its rows dirty
+  when the value changes.
+
+Measured with the FPS readout: 8.5 to about 14.5 fps in MAME. The real
+machine measured 7.8-8 before this change, matching MAME.
