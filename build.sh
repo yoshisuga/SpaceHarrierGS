@@ -48,8 +48,11 @@ add "$SRC/PIC/BUISSON.SHP"  /s/PIC/BUISSON.SHP  /s/PIC
 add "$SRC/PIC/ROBOT.SHP"   /s/PIC/ROBOT.SHP    /s/PIC
 add "$SRC/PIC/TIRANIM.SHP" /s/PIC/TIRANIM.SHP /s/PIC
 
-# Generated in this repo (tools/make_ebullet.py)
-add "$(pwd)/assets/PIC/EBULLET.SHP" /s/PIC/EBULLET.SHP /s/PIC
+# Enemy bullets: the player shot (TIR.SHP) spun and scaled at build time
+# by tools/make_ebullet.py; the output stays in build/ (not in the repo)
+mkdir -p build
+python3 tools/make_ebullet.py --src "$SRC/PIC/TIR.SHP" --out "build/EBULLET.SHP"
+add "$(pwd)/build/EBULLET.SHP" /s/PIC/EBULLET.SHP /s/PIC
 
 # Shapes — PIC2
 add "$SRC/PIC2/SHIP.SHP"    /s/PIC2/SHIP.SHP    /s/PIC2

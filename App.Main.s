@@ -89,7 +89,8 @@ Nb_Face         equ  16
 Nb_Der          equ  16
 Nb_Mid          equ  15
 Nb_Back         equ  16
-Nb_Fire         equ  20          ; 6 anim frames + depths 1-14
+Nb_Fire         equ  45          ; depths 0-5 x 6 spin frames + depths 6-14
+EB_SPIN_DEPTHS  equ  6           ; enemy bullets spin at depths 0-5
 Nb_Shape        equ  32
 Taille          equ  16
 
@@ -4396,28 +4397,32 @@ Print_Shape
             and    #$00FF
             cmp    #EBULLET_NATURE
             bne    :psNotEB
-            ; TirAnim layout: depth 0 → 6 rotation frames (0-5)
-            ;                 depth 1-9 → 1 frame each (6-14)
+            ; Layout (tools/make_ebullet.py): depths 0-5 spin, 6 frames each
+            ; (frame = depth*6 + spin); depths 6-14: one frame each (36+).
             lda    _siDepth
-            bne    :psEBScale
-            ; depth 0: spin through the 6 frames in a loop (0,1,2,3,4,5,0..)
-            ; (was ping-pong 0..5..1, which rocked instead of spinning)
-            lda    AnimClock
-            and    #$00FF
+            cmp    #EB_SPIN_DEPTHS
+            bcs    :psEBStatic
+            asl
+            sta    _siTmp6
+            asl
+            clc
+            adc    _siTmp6          ; depth * 6
+            sta    _siTmp6
+            lda    AnimClock        ; spin: loop 0-5 (half a turn; the
+            and    #$00FF           ; shot looks the same after 180 deg)
 :psEBMod    cmp    #6
             bcc    :psEBModOk
             sec
             sbc    #6
             bra    :psEBMod
 :psEBModOk  clc
-            adc    _siBase
-            sta    _Nbr_Shape
-            brl    :psProject
-:psEBScale  ; depth 1-9: shape = base + 5 + depth
-            lda    _siDepth
+            adc    _siTmp6
+            bra    :psEBSet
+:psEBStatic sec
+            sbc    #EB_SPIN_DEPTHS
             clc
-            adc    #5
-            clc
+            adc    #EB_SPIN_DEPTHS*6
+:psEBSet    clc
             adc    _siBase
             sta    _Nbr_Shape
             brl    :psProject
@@ -4559,6 +4564,16 @@ Print_Shape
             ; Row bounds check
             cmp    #200
             BCSL   :psSkip8        ; skip if row >= 200 (unsigned wraps too)
+            ; Compiled sprites can't clip: skip one whose bottom would pass
+            ; row 199, or it writes into the SCBs/palettes ($9D00+) and
+            ; beyond (crashed with 38-row enemy bullets near the bottom).
+            pha
+            clc
+            adc    Shape_Hauteur,x ; X = shape number: row + height
+            BCSL   :psTooLow
+            cmp    #201
+            BCSL   :psTooLow
+            pla
 
             rep    #$30
             and    #$00FF
@@ -4699,6 +4714,7 @@ Print_Shape
             ldy    _Colonne_Shape  ; Y = column (byte offset)
             jsr    Draw_Shape
             bra    :psSkip
+:psTooLow   pla                     ; (8-bit) drop the saved row
 :psSkip8    rep    #$30
 
 :psSkip     ldx    _Exploreur
@@ -4795,6 +4811,7 @@ _tempAlt    ds  2
 _siIdx      ds  2               ; ShapeInfo index temp
 _siFlags    ds  2               ; ObjFlags of the object being drawn
 _siMaxD     ds  2               ; maxDepth of the object being drawn
+_siTmp6     ds  2               ; enemy bullet frame temp
 _plTmp      ds  2               ; player collision temp
 _siBase     ds  2               ; ShapeInfo: baseShape
 _siMaxAnim  ds  2               ; ShapeInfo: maxDepth (low) | numAnim (high)
@@ -5887,28 +5904,54 @@ Tbl_Back
             da     3280,5,4       ; [15] 8x5
 
 
-; Enemy bullet sprites: tools/make_ebullet.py (original art; spinning pill)
+; Enemy bullet sprites: built by tools/make_ebullet.py from the player shot
+; (TIR.SHP) at build time: spun and scaled. 45 frames.
 Tbl_Fire
-            da     0,32,20       ; anim 0 (depth 0): 40x32
-            da     640,32,20     ; anim 1 (depth 0): 40x32
-            da     1280,32,20    ; anim 2 (depth 0): 40x32
-            da     1920,32,20    ; anim 3 (depth 0): 40x32
-            da     2560,32,20    ; anim 4 (depth 0): 40x32
-            da     3200,32,20    ; anim 5 (depth 0): 40x32
-            da     3840,25,16    ; depth 1: 32x25
-            da     4240,19,12    ; depth 2: 24x19
-            da     4468,16,10    ; depth 3: 20x16
-            da     4628,13,8     ; depth 4: 16x13
-            da     4732,10,6     ; depth 5: 12x10
-            da     4792,9,5      ; depth 6: 10x9
-            da     4837,7,4      ; depth 7: 8x7
-            da     4865,6,4      ; depth 8: 8x6
-            da     4889,5,3      ; depth 9: 6x5
-            da     4904,3,2      ; depth 10: 4x3
-            da     4910,3,2      ; depth 11: 4x3
-            da     4916,3,2      ; depth 12: 4x3
-            da     4922,3,2      ; depth 13: 4x3
-            da     4928,3,2      ; depth 14: 4x3
+            da     0,38,24       ; depth 0 spin 0: 48x38
+            da     912,38,24     ; depth 0 spin 1: 48x38
+            da     1824,38,24    ; depth 0 spin 2: 48x38
+            da     2736,38,24    ; depth 0 spin 3: 48x38
+            da     3648,38,24    ; depth 0 spin 4: 48x38
+            da     4560,38,24    ; depth 0 spin 5: 48x38
+            da     5472,30,18    ; depth 1 spin 0: 36x30
+            da     6012,30,18    ; depth 1 spin 1: 36x30
+            da     6552,30,18    ; depth 1 spin 2: 36x30
+            da     7092,30,18    ; depth 1 spin 3: 36x30
+            da     7632,30,18    ; depth 1 spin 4: 36x30
+            da     8172,30,18    ; depth 1 spin 5: 36x30
+            da     8712,23,14    ; depth 2 spin 0: 28x23
+            da     9034,23,14    ; depth 2 spin 1: 28x23
+            da     9356,23,14    ; depth 2 spin 2: 28x23
+            da     9678,23,14    ; depth 2 spin 3: 28x23
+            da     10000,23,14   ; depth 2 spin 4: 28x23
+            da     10322,23,14   ; depth 2 spin 5: 28x23
+            da     10644,19,12   ; depth 3 spin 0: 24x19
+            da     10872,19,12   ; depth 3 spin 1: 24x19
+            da     11100,19,12   ; depth 3 spin 2: 24x19
+            da     11328,19,12   ; depth 3 spin 3: 24x19
+            da     11556,19,12   ; depth 3 spin 4: 24x19
+            da     11784,19,12   ; depth 3 spin 5: 24x19
+            da     12012,15,10   ; depth 4 spin 0: 20x15
+            da     12162,15,10   ; depth 4 spin 1: 20x15
+            da     12312,15,10   ; depth 4 spin 2: 20x15
+            da     12462,15,10   ; depth 4 spin 3: 20x15
+            da     12612,15,10   ; depth 4 spin 4: 20x15
+            da     12762,15,10   ; depth 4 spin 5: 20x15
+            da     12912,13,8    ; depth 5 spin 0: 16x13
+            da     13016,13,8    ; depth 5 spin 1: 16x13
+            da     13120,13,8    ; depth 5 spin 2: 16x13
+            da     13224,13,8    ; depth 5 spin 3: 16x13
+            da     13328,13,8    ; depth 5 spin 4: 16x13
+            da     13432,13,8    ; depth 5 spin 5: 16x13
+            da     13536,5,6     ; depth 6: 12x5
+            da     13566,4,6     ; depth 7: 12x4
+            da     13590,4,4     ; depth 8: 8x4
+            da     13606,3,4     ; depth 9: 8x3
+            da     13618,2,4     ; depth 10: 8x2
+            da     13626,2,2     ; depth 11: 4x2
+            da     13630,2,2     ; depth 12: 4x2
+            da     13634,2,2     ; depth 13: 4x2
+            da     13638,2,2     ; depth 14: 4x2
 
 ; =====================================================================
 ; ShapeInfo — data-driven shape lookup table
@@ -5929,7 +5972,7 @@ ShapeInfo
             da     92,0*256+15,0      ; ship:    base 92, 15 depths, 0 anim
             da     131,0*256+15,0     ; robot:   base 131, 15 depths, 0 anim
             da     122,4*256+5,2      ; trident: base 122, 5 depths, 4 anim, speed 2
-            da     209,6*256+15,0     ; ebullet: fireball, base 209: 6 anim frames (depth 0) + depths 1-14
+            da     209,6*256+15,0     ; ebullet: spun player shot, base 209 (see EB_SPIN_DEPTHS)
             da     146,0*256+16,0     ; drgnHead: Face sprites, base 146, 16 depths
             da     178,0*256+15,0     ; drgnBody: Mid sprites, base 178, 15 depths
             da     193,0*256+16,0     ; drgnBodyB: Back sprites, base 193, 16 depths
@@ -6682,8 +6725,10 @@ Shape_Hauteur
             ; Back (entries 193-208, 16 depths)
             dfb    50,33,25,20,15,14,12,10,10,8,7,8,6,5,5,5
 
-            ; Fireball (entries 209-228: 6 anim frames, then depths 1-14)
-            dfb    32,32,32,32,32,32,25,19,16,13,10,9,7,6,5,3,3,3,3,3
+            ; Enemy bullets (entries 209-253: depths 0-5 x 6 spin, then 6-14)
+            dfb    38,38,38,38,38,38,30,30,30,30,30,30,23,23,23,23
+            dfb    23,23,19,19,19,19,19,19,15,15,15,15,15,15,13,13
+            dfb    13,13,13,13,5,4,4,3,2,2,2,2,2
 
 ; =====================================================================
 ; MULTI lookup tables (FTA's SPACE.S)

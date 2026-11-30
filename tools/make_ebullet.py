@@ -1,158 +1,152 @@
 #!/usr/bin/env python3
-"""Generate the enemy-bullet sprite set (original procedural art).
+"""Build the enemy-bullet sprite set by spinning and scaling the player shot.
 
-Usage: python3 tools/make_ebullet.py [--style pill|fireball]   (default pill)
+Usage: python3 tools/make_ebullet.py --src PIC/TIR.SHP --out build/EBULLET.SHP
+                                     [--preview build/ebullet.png] [--table]
 
-Styles:
-  pill      a two-tone capsule with a black outline, spinning end over end
-            (6 frames cover a full turn, 60 degrees apart, played in a loop;
-            the two colours mean it only repeats after a full turn)
-  fireball  a flaming ball with rotating flame tongues
+Reads the player shot's largest frame (Tbl_Tir frame 0: 16 bytes x 14 rows)
+from the user's TIR.SHP and writes a shape file for the enemy bullets.
+Run by build.sh, so the derived art stays in build/ (not in the repo).
 
-Writes:
-  assets/PIC/EBULLET.SHP    shape file: 4-byte header + frames (4bpp nibbles)
-  assets/ebullet_<style>.png preview of all frames (palette colours, 4x)
-and prints the Tbl_Fire frame table and Shape_Hauteur heights to paste into
-App.Main.s.
+Layout (45 frames, TABLE_ROUT entries 209-253):
+  depths 0-5:   6 frames each, the shot rotated 0..150 degrees in 30-degree
+                steps (it looks the same after half a turn, so the engine
+                loops them for a continuous spin); frame = depth*6 + spin
+  depths 6-14:  1 frame each, unrotated (tiny at that distance)
+Sizes follow the perspective table (Decalage_Y), with depth 0 at SCALE0 x
+the shot. Each rotating size uses one box that fits every angle. Pixels are
+rotated in screen proportions (SHR pixels are ~1.2x taller than wide).
 
-Frames (20): 0-5 are a 6-frame animation used at depth 0 (flame tongues
-rotate); 6-19 are one size per depth 1-14, scaled like the perspective
-table. Colours: F white core, 9 yellow, 8 orange, A red-orange edge
-(indices that are the same in sky and ground palettes); E = transparent.
+--table prints Tbl_Fire and the Shape_Hauteur heights for App.Main.s; they
+depend only on the sizes, which are fixed by the source frame's dimensions.
 """
+import argparse
 import math
-import os
 import struct
-import sys
-
-from PIL import Image
 
 DECALAGE = [56, 44, 34, 28, 22, 18, 15, 12, 10, 8, 6, 5, 4, 3, 2, 1]
-W0, H0 = 40, 32                 # depth-0 size: pixels x rows (~round on SHR)
-ANIM = 6
+SRC_ROWS, SRC_BYTES = 14, 16          # Tbl_Tir frame 0
+SCALE0 = 1.25                         # enemy bullets a bit bigger than the shot
+SPIN_DEPTHS = 6                       # depths 0-5 spin
+SPIN_FRAMES = 6
+LAST_DEPTH = 14
 TRANSPARENT = 0xE
-PALETTE = {0xF: (255, 255, 255), 0x9: (255, 221, 68), 0x8: (221, 153, 68),
-           0xA: (221, 68, 0), 0x1: (0, 0, 0),
-           TRANSPARENT: (200, 170, 238)}   # E shown as sky
-ASPECT = 1.2        # SHR 320x200 pixels are ~1.2x taller than wide
+ASPECT = 1.2
+PREVIEW = {0x0: (0, 0, 0), 0x1: (0, 0, 0), 0x8: (221, 153, 68), 0x9: (255, 221, 68),
+           0xA: (221, 68, 0), 0xF: (255, 255, 255), TRANSPARENT: (200, 170, 238)}
 
 
-def sizes():
-    out = [(W0, H0)] * ANIM
-    for d in range(1, 15):
-        s = DECALAGE[d] / DECALAGE[0]
-        w = max(4, int(round(W0 * s / 2)) * 2)
-        h = max(3, int(round(H0 * s)))
-        out.append((w, h))
+def load_shot(path):
+    d = open(path, "rb").read()
+    rows = []
+    for y in range(SRC_ROWS):
+        line = d[4 + y * SRC_BYTES:4 + (y + 1) * SRC_BYTES]
+        rows.append([n for b in line for n in (b >> 4, b & 15)])
+    return rows
+
+
+def frame_size(scale, rotating):
+    w0, h0 = SRC_BYTES * 2, SRC_ROWS
+    if rotating:
+        diag = math.hypot(w0, h0 * ASPECT) * scale        # physical units
+        w, h = diag, diag / ASPECT
+    else:
+        w, h = w0 * scale, h0 * scale
+    # even byte widths (multiples of 4 pixels): a 9-byte-wide frame compiled
+    # into code that crashed the machine; even widths are safe
+    return max(4, int(math.ceil(w / 4)) * 4), max(2, int(math.ceil(h)))
+
+
+def render(src, scale, angle, w, h):
+    sw, sh = len(src[0]), len(src)
+    ca, sa = math.cos(-angle), math.sin(-angle)
+    out = []
+    for y in range(h):
+        row = []
+        for x in range(w):
+            votes = {}
+            for oy in (0.25, 0.75):                # 2x2 supersampling
+                for ox in (0.25, 0.75):
+                    px = (x + ox - w / 2)
+                    py = (y + oy - h / 2) * ASPECT
+                    ux = (px * ca - py * sa) / scale
+                    uy = (px * sa + py * ca) / scale
+                    sx = int(math.floor(ux + sw / 2))
+                    sy = int(math.floor(uy / ASPECT + sh / 2))
+                    c = src[sy][sx] if 0 <= sx < sw and 0 <= sy < sh else TRANSPARENT
+                    votes[c] = votes.get(c, 0) + 1
+            solid = {c: n for c, n in votes.items() if c != TRANSPARENT}
+            # keep thin details: any solid sample wins when shrinking
+            if solid and (sum(solid.values()) >= 2 or scale < 1):
+                row.append(max(solid, key=solid.get))
+            else:
+                row.append(TRANSPARENT)
+        out.append(row)
     return out
 
 
-def draw(w, h, phase, tongues):
-    """Return rows of palette indices for one fireball frame."""
-    rows = []
-    for y in range(h):
-        row = []
-        for x in range(w):
-            u = (x + 0.5 - w / 2) / (w / 2)
-            v = (y + 0.5 - h / 2) / (h / 2)
-            r = math.hypot(u, v)
-            a = math.atan2(v, u)
-            edge = 0.80 + tongues * (0.16 * math.sin(5 * a + phase)
-                                     + 0.06 * math.sin(9 * a - 2 * phase))
-            if r > edge:
-                row.append(TRANSPARENT)
-                continue
-            k = r / edge
-            row.append(0xF if k < 0.32 else 0x9 if k < 0.56 else 0x8 if k < 0.80 else 0xA)
-        rows.append(row)
-    return rows
-
-
-def draw_pill(w, h, angle, detail):
-    """Capsule spinning in the screen plane: angle 0 = horizontal."""
-    # physical units: x in pixels, y in pixels * ASPECT
-    cx, cy = w / 2, h * ASPECT / 2
-    span = min(w, h * ASPECT)                 # fits any rotation
-    r = span * 0.20                           # capsule radius
-    half = span * 0.5 - r - 0.5               # half the core segment length
-    dx, dy = math.cos(angle), math.sin(angle)
-    rows = []
-    for y in range(h):
-        row = []
-        for x in range(w):
-            px, py = x + 0.5 - cx, (y + 0.5) * ASPECT - cy
-            t = max(-half, min(half, px * dx + py * dy))   # along the axis
-            qx, qy = px - t * dx, py - t * dy              # off the axis
-            d = math.hypot(qx, qy)
-            if d > r:
-                row.append(TRANSPARENT)
-                continue
-            if detail and d > r - 1.1:
-                row.append(0x1)                            # outline
-                continue
-            side = px * dx + py * dy                       # which half
-            up = -(qx * -dy + qy * dx) if detail else 0    # toward the light
-            if side < 0:
-                row.append(0x8 if up > r * 0.35 else 0xA)  # red half
-            else:
-                row.append(0xF if up > r * 0.35 else 0x9)  # bright half
-        rows.append(row)
-    return rows
+def layout():
+    """[(depth, spin index or None, scale, angle, w, h)] in TABLE_ROUT order."""
+    frames = []
+    for d in range(SPIN_DEPTHS):
+        scale = SCALE0 * DECALAGE[d] / DECALAGE[0]
+        w, h = frame_size(scale, True)
+        for k in range(SPIN_FRAMES):
+            frames.append((d, k, scale, k * math.pi / SPIN_FRAMES, w, h))
+    for d in range(SPIN_DEPTHS, LAST_DEPTH + 1):
+        scale = SCALE0 * DECALAGE[d] / DECALAGE[0]
+        w, h = frame_size(scale, False)
+        frames.append((d, None, scale, 0.0, w, h))
+    return frames
 
 
 def main():
-    style = "pill"
-    if "--style" in sys.argv:
-        style = sys.argv[sys.argv.index("--style") + 1]
-    if style not in ("pill", "fireball"):
-        sys.exit("style must be pill or fireball")
-    root = os.path.join(os.path.dirname(__file__), "..")
-    frames = []
-    for i, (w, h) in enumerate(sizes()):
-        if style == "pill":
-            # depth 0: 6 frames = a full turn (two-tone: repeats every 360 deg);
-            # farther sizes: a diagonal pill, outline only where it fits
-            angle = i * 2 * math.pi / ANIM if i < ANIM else math.pi / 4
-            frames.append(draw_pill(w, h, angle, detail=w >= 10))
-        elif i < ANIM:
-            frames.append(draw(w, h, i * 2 * math.pi / (ANIM * 5), 1.0))
-        else:
-            tongues = max(0.0, min(1.0, (w - 8) / 24))   # small sizes: plain ball
-            frames.append(draw(w, h, 0.0, tongues))
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--src")
+    ap.add_argument("--out")
+    ap.add_argument("--preview")
+    ap.add_argument("--table", action="store_true")
+    a = ap.parse_args()
+    frames = layout()
+    table, off = [], 0
+    for d, k, scale, angle, w, h in frames:
+        table.append((off, h, w // 2, d, k))
+        off += (w // 2) * h
+    if a.table:
+        print("Tbl_Fire")
+        for o, h, wb, d, k in table:
+            what = f"depth {d} spin {k}" if k is not None else f"depth {d}"
+            print(f"            da     {o},{h},{wb}{' ' * max(1, 14 - len(f'{o},{h},{wb}'))}; {what}: {wb * 2}x{h}")
+        print("; Shape_Hauteur (entries 209-253):")
+        hs = [h for _, h, _, _, _ in table]
+        for i in range(0, len(hs), 16):
+            print("            dfb    " + ",".join(str(x) for x in hs[i:i + 16]))
+        print(f"; {len(frames)} frames, {off} bytes of pixel data")
+    if not a.src:
+        return
+    src = load_shot(a.src)
+    rendered = [render(src, scale, angle, w, h) for _, _, scale, angle, w, h in frames]
     data = bytearray()
-    table, heights = [], []
-    for rows in frames:
-        w, h = len(rows[0]), len(rows)
-        table.append((len(data), h, w // 2))
-        heights.append(h)
+    for rows in rendered:
         for row in rows:
-            for x in range(0, w, 2):
+            for x in range(0, len(row), 2):
                 data.append((row[x] << 4) | row[x + 1])
-    os.makedirs(os.path.join(root, "assets", "PIC"), exist_ok=True)
-    shp = os.path.join(root, "assets", "PIC", "EBULLET.SHP")
-    with open(shp, "wb") as f:
-        f.write(struct.pack("<4x") + data)
-    # Preview
-    pad, scale = 4, 4
-    pw = sum(len(r[0]) for r in frames) + pad * (len(frames) + 1)
-    ph = max(len(r) for r in frames) + 2 * pad
-    img = Image.new("RGB", (pw, ph), (60, 60, 60))
-    x0 = pad
-    for rows in frames:
-        for y, row in enumerate(rows):
-            for x, c in enumerate(row):
-                img.putpixel((x0 + x, pad + y), PALETTE[c])
-        x0 += len(rows[0]) + pad
-    img = img.resize((pw * scale, ph * scale), Image.NEAREST)
-    img.save(os.path.join(root, "assets", f"ebullet_{style}.png"))
-
-    print(f"; {shp}: {len(data) + 4} bytes, {len(frames)} frames")
-    print("Tbl_Fire")
-    for i, (off, h, wb) in enumerate(table):
-        what = f"anim {i} (depth 0)" if i < ANIM else f"depth {i - ANIM + 1}"
-        print(f"            da     {off},{h},{wb}{' ' * max(1, 14 - len(f'{off},{h},{wb}'))}; {what}: {wb * 2}x{h}")
-    print("; Shape_Hauteur, fireball (entries 209-228):")
-    print("            dfb    " + ",".join(str(h) for h in heights))
+    if a.out:
+        with open(a.out, "wb") as f:
+            f.write(struct.pack("<4x") + data)
+    if a.preview:
+        from PIL import Image
+        pad = 3
+        pw = sum(len(r[0]) for r in rendered) + pad * (len(rendered) + 1)
+        ph = max(len(r) for r in rendered) + 2 * pad
+        img = Image.new("RGB", (pw, ph), (60, 60, 60))
+        x0 = pad
+        for rows in rendered:
+            for y, row in enumerate(rows):
+                for x, c in enumerate(row):
+                    img.putpixel((x0 + x, pad + y), PREVIEW.get(c, (128, 128, 128)))
+            x0 += len(rows[0]) + pad
+        img.resize((pw * 3, ph * 3), Image.NEAREST).save(a.preview)
 
 
 if __name__ == "__main__":

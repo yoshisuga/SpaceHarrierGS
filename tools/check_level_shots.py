@@ -38,7 +38,7 @@ TRIDENT = 0x85          # frames 0-3 animate at depth 0; depth d>0 uses frame 4+
 # objects' measurements (bullets and explosions next to ships, trees...)
 AUX = {0x81: ("shot", 51, 11, "Tbl_Tir"),
        0x82: ("explosion", 40, 11, "Tbl_Explo"),
-       0x86: ("ebullet", 209, 20, "Tbl_Fire")}   # fireball: 6 anim + depths 1-14
+       0x86: ("ebullet", 209, 45, "Tbl_Fire")}   # spun shot: depths 0-5 x 6, then 6-14
 
 
 def load_source_tables():
@@ -92,7 +92,8 @@ def aux_box(obj, shot, decal, frames, hauteur):
     if obj["nature"] == TRIDENT:         # animated at depth 0: largest frame
         idx = 0
     elif obj["nature"] == 0x86:            # enemy bullet: rotation frames at depth 0
-        idx = 0 if depth == 0 else 5 + min(depth, 14)
+        d = min(depth, 14)
+        idx = d * 6 if d < 6 else 36 + (d - 6)       # spin frames share one box size
     else:
         idx = min(depth, n - 1)
     shape = base + idx

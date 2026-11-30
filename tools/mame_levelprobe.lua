@@ -140,6 +140,17 @@ sub = emu.add_machine_frame_notifier(function()
           sh, a, sp:read_u8(a), sp:read_u8(a + 1), sp:read_u8(a + 2), sp:read_u8(a + 3)))
       end
     end
+    -- PROBE_ROUT="lo-hi": print where those TABLE_ROUT entries jump
+    local rl, rh = string.match(os.getenv("PROBE_ROUT") or "", "(%d+)-(%d+)")
+    if rl then
+      local t = {}
+      for sh = tonumber(rl), tonumber(rh) do
+        local a = 0x44F100 + sh * 4
+        t[#t + 1] = string.format("%d:%02X%02X%02X", sh, sp:read_u8(a + 3),
+          sp:read_u8(a + 2), sp:read_u8(a + 1))
+      end
+      print("PROBE ROUT " .. table.concat(t, " "))
+    end
     -- Print_Shape working variables at the moment it stopped
     if base then
       local names = { "_Nbr_Shape", "_Colonne_Shape", "_screenRow", "_Exploreur",
@@ -177,6 +188,24 @@ sub = emu.add_machine_frame_notifier(function()
     for i = 0, 255 do h[#h + 1] = sp:read_u8(base + syms.Shape_Hauteur + i) end
     log:write('{"type":"meta","shape_hauteur":[' .. table.concat(h, ",") .. "]}\n")
     print(string.format("PROBE segment base $%06X", base))
+    -- PROBE_WATCHABS="lo-hi" (absolute hex addresses): log the PC of every
+    -- write there once the level is running (LevelStep > 0)
+    local al, ah = string.match(os.getenv("PROBE_WATCHABS") or "", "(%x+)-(%x+)")
+    if al then
+      local cpu = manager.machine.devices[":maincpu"]
+      local seen = {}
+      watchAbs = sp:install_write_tap(tonumber(al, 16), tonumber(ah, 16), "probewatchabs",
+        function(offset, data, mask)
+          if sp:read_u16(base + syms.LevelStep) == 0 then return end
+          local pc = cpu.state["PC"].value
+          local key = string.format("%06X", pc)
+          if not seen[key] then
+            seen[key] = true
+            print(string.format("PROBE abs write @%06X data=%04X by PC=%06X (seg+%04X) step=%d",
+              offset, data, pc, (pc - base) & 0xFFFF, sp:read_u16(base + syms.LevelStep)))
+          end
+        end)
+    end
     -- PROBE_WATCH="lo-hi" (offsets from ObjArray, hex): log the PC of every
     -- write into that range (debug aid for memory corruption)
     local wl, wh = string.match(os.getenv("PROBE_WATCH") or "", "(%x+)-(%x+)")
