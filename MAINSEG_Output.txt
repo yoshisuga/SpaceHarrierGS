@@ -1176,14 +1176,14 @@
  1169 |  1      App.Main.s   1149 | Comment     | 00 |         |    0 | 00/0773               | ; =====================================================================
  1170 |  1      App.Main.s   1150 | Empty       | 00 |         |    0 | 00/0773               | InitObjects                                        
  1171 |  1      App.Main.s   1151 | Code        | 00 |         |    3 | 00/0773 : A2 00 00    |                    ldx        #0                   
- 1172 |  1      App.Main.s   1152 | Code        | 00 |         |    3 | 00/0776 : A9 FF FF    |                    lda        #$FFFF               
- 1173 |  1      App.Main.s   1153 | Code        | 00 |  2      |    3 | 00/0779 : 9D 65 2E    | ozunid_3           sta        ObjArray+{2},x       
+ 1172 |  1      App.Main.s   1152 | Code        | 00 |         |    3 | 00/0776 : A9 FF FF    | ozunid_3           lda        #$FFFF               ; reload each pass: txa below clobbers A
+ 1173 |  1      App.Main.s   1153 | Code        | 00 |  2      |    3 | 00/0779 : 9D 65 2E    |                    sta        ObjArray+{2},x       
  1174 |  1      App.Main.s   1154 | Code        | 00 |         |    1 | 00/077C : 8A          |                    txa                             
  1175 |  1      App.Main.s   1155 | Code        | 00 |         |    1 | 00/077D : 18          |                    clc                             
  1176 |  1      App.Main.s   1156 | Code        | 00 |         |    3 | 00/077E : 69 08 00    |                    adc        #{8}                 
  1177 |  1      App.Main.s   1157 | Code        | 00 |         |    1 | 00/0781 : AA          |                    tax                             
  1178 |  1      App.Main.s   1158 | Code        | 00 |         |    3 | 00/0782 : E0 C0 00    |                    cpx        #{24}*{8}            
- 1179 |  1      App.Main.s   1159 | Code        | 00 |         |    2 | 00/0785 : 90 F2       |                    bcc        ozunid_3             
+ 1179 |  1      App.Main.s   1159 | Code        | 00 |         |    2 | 00/0785 : 90 EF       |                    bcc        ozunid_3             
  1180 |  1      App.Main.s   1160 | Comment     | 00 |         |    0 | 00/0787               |             ; Clear path state for enemy slots
  1181 |  1      App.Main.s   1161 | Code        | 00 |         |    3 | 00/0787 : A2 00 00    |                    ldx        #0                   
  1182 |  1      App.Main.s   1162 | Code        | 00 |         |    3 | 00/078A : A9 00 00    |                    lda        #0                   

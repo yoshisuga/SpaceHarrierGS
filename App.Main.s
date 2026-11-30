@@ -1149,8 +1149,8 @@ CMD_END     equ  $FF           ; end of script
 ; =====================================================================
 InitObjects
             ldx    #0
-            lda    #$FFFF
-:loop       sta    ObjArray+S_Profondeur,x
+:loop       lda    #$FFFF           ; reload each pass: txa below clobbers A
+            sta    ObjArray+S_Profondeur,x
             txa
             clc
             adc    #OBJ_SIZE
