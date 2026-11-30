@@ -1,0 +1,18 @@
+{
+  "name": "Placement test: fixed objects at known positions, no ambient",
+  "theme": 0,
+  "speed": 16,
+  "events": [
+    { "dist": 2,  "op": "place", "type": "tree", "x": -40 },
+    { "dist": 2,  "op": "place", "type": "bush", "x":  40 },
+
+    { "dist": 22, "op": "place", "type": "rock", "x": -30, "alt": 64 },
+    { "dist": 22, "op": "place", "type": "tree", "x":  60 },
+
+    { "dist": 42, "op": "place", "type": "tree", "x": -70 },
+    { "dist": 42, "op": "place", "type": "bush", "x": -20 },
+    { "dist": 42, "op": "place", "type": "rock", "x":  45, "alt": 100 },
+
+    { "dist": 80, "op": "end" }
+  ]
+}

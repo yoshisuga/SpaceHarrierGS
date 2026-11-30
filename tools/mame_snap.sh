@@ -12,6 +12,7 @@
 # copies the game assets to the volume root (the game opens files by partial
 # path, which resolves to the boot volume when launched at startup).
 # Snapshots land in .mametest/snap/apple2gs/NNNN.png.
+# MAME_LUA=path overrides the autoboot script (tools/leveltest.sh uses it).
 set -e
 cd "$(dirname "$0")/.."
 ROOT="$(pwd)"
@@ -53,11 +54,22 @@ for d in "$SRC"/*/; do
         || { echo "ERROR: $VOL/$name missing from test disk" >&2; exit 1; }
 done
 
+# Use a copy of the user's IIgs battery RAM (Control Panel settings, incl.
+# system speed). A fresh RTC defaults to slow speed and the game crawls.
+rm -rf "$OUT/nvram"
+mkdir -p "$OUT/nvram/apple2gs"
+cp "$MAME_DIR/nvram/apple2gs/rtc" "$OUT/nvram/apple2gs/" 2>/dev/null || true
+
 cd "$MAME_DIR"
 # -nodebug: mame.ini has debug=1, which would open the debugger and stall.
+# -window -nomaximize: mame.ini has window=0 (full screen) and maximize=1.
+#   Full screen took over the display and forced a power-off once, so
+#   every automated run must be windowed. Never drop these flags.
 SNAP_TIMES="$TIMES" ./appulator apple2gs -sl7 cffa2 -hard1 "$OUT/test.hdv" \
+    -window -nomaximize -resolution 640x480 \
     -ramsize 8M -nodebug -nothrottle -video none -sound none -skip_gameinfo \
     -snapshot_directory "$OUT/snap" -nvram_directory "$OUT/nvram" \
-    -cfg_directory "$OUT/cfg" -autoboot_script "$ROOT/tools/mame_snap.lua" \
-    2>&1 | grep -E 'snapshot|rror' || true
+    -cfg_directory "$OUT/cfg" \
+    -autoboot_script "${MAME_LUA:-$ROOT/tools/mame_snap.lua}" \
+    2>&1 | grep -E 'snapshot|PROBE|rror' || true
 ls "$OUT/snap/apple2gs/"*.png

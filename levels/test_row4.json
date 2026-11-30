@@ -1,0 +1,35 @@
+{
+  "name": "Placement test: 4 trees side by side (8 apart), centred, no ambient",
+  "theme": 0,
+  "speed": 16,
+  "events": [
+    {
+      "dist": 2,
+      "op": "place",
+      "type": "tree",
+      "x": -12
+    },
+    {
+      "dist": 2,
+      "op": "place",
+      "type": "tree",
+      "x": -4
+    },
+    {
+      "dist": 2,
+      "op": "place",
+      "type": "tree",
+      "x": 4
+    },
+    {
+      "dist": 2,
+      "op": "place",
+      "type": "tree",
+      "x": 12
+    },
+    {
+      "dist": 40,
+      "op": "end"
+    }
+  ]
+}
