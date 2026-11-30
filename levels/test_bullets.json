@@ -1,0 +1,25 @@
+{
+  "name": "Bullet slots test: 8 ships fire together, twice; 8 bullets in flight",
+  "theme": 0,
+  "speed": 16,
+  "probe_steps": [1, 12, 16, 20, 26],
+  "probe_trace": true,
+  "probe_frames": 70,
+  "probe_invincible": true,
+  "check_waves": true,
+  "expect_bullets_in_flight": 8,
+  "paths": {
+    "hover_and_fire": {
+      "keys": [ { "t": 0,  "x": 0, "alt": 90, "depth": 8 },
+                { "t": 24, "x": 0, "alt": 90, "depth": 8 },
+                { "t": 36, "x": 0, "alt": 120, "depth": 14 } ],
+      "fire": [8, 11]
+    }
+  },
+  "events": [
+    { "dist": 3, "op": "wave", "type": "ship", "path": "hover_and_fire",
+      "formation": [ { "x": -42 }, { "x": -30 }, { "x": -18 }, { "x": -6 },
+                     { "x": 6 },   { "x": 18 },  { "x": 30 },  { "x": 42 } ] },
+    { "dist": 200, "op": "end" }
+  ]
+}

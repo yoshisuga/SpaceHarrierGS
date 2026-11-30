@@ -48,6 +48,9 @@ add "$SRC/PIC/BUISSON.SHP"  /s/PIC/BUISSON.SHP  /s/PIC
 add "$SRC/PIC/ROBOT.SHP"   /s/PIC/ROBOT.SHP    /s/PIC
 add "$SRC/PIC/TIRANIM.SHP" /s/PIC/TIRANIM.SHP /s/PIC
 
+# Generated in this repo (tools/make_fireball.py)
+add "$(pwd)/assets/PIC/FIREBALL.SHP" /s/PIC/FIREBALL.SHP /s/PIC
+
 # Shapes — PIC2
 add "$SRC/PIC2/SHIP.SHP"    /s/PIC2/SHIP.SHP    /s/PIC2
 add "$SRC/PIC2/TRIDENT.SHP" /s/PIC2/TRIDENT.SHP /s/PIC2

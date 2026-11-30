@@ -118,7 +118,8 @@ defined once at the top level of the JSON and used by `wave` events.
   offset, from -128 to 127. `alt` is 0-255. `depth` is 0 (at the player)
   to 15 (the horizon) and can be fractional (`z = depth * 16`).
 - **`fire`** lists the path frames on which the enemy fires one bullet
-  aimed at the Harrier (the existing enemy-bullet system; at most 4 in
+  aimed at the Harrier (the enemy-bullet system: fireball sprite from
+  `tools/make_fireball.py`, sizes for depths 0-14; at most 8 in
   flight).
 - **`loop`** is the frame to jump back to after the last one, or `null`
   to remove the enemy when the path ends.

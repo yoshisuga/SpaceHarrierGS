@@ -17,7 +17,7 @@ import struct
 import sys
 
 ENEMY_SLOTS = range(8, 16)
-EBULLET_SLOTS = range(20, 24)
+EBULLET_SLOTS = range(20, 28)          # NUM_EBULLET_SLOTS = 8
 EBULLET = 0x86
 
 
@@ -60,6 +60,10 @@ def load(lvl):
 
 def main():
     lvl, log = sys.argv[1:3]
+    # optional: level JSON as 3rd argument, for "expect_bullets_in_flight"
+    expect_flight = None
+    if len(sys.argv) > 3:
+        expect_flight = json.load(open(sys.argv[3])).get("expect_bullets_in_flight")
     paths, waves = load(lvl)
     frames = [json.loads(l) for l in open(log) if '"type":"frame"' in l]
     if not frames:
@@ -157,9 +161,15 @@ def main():
                 fails.append(f"  enemy bullet appeared in frame {f['n']} (slot {slot}) "
                              f"with no enemy on a fire frame")
         prev = now
+    # most enemy bullets visible at once
+    in_flight = max((sum(1 for o in f["objs"] if o["slot"] in EBULLET_SLOTS and
+                         o["nature"] == EBULLET and o["depth"] < 16) for f in frames), default=0)
+    print(f"enemy bullets in flight at once: up to {in_flight}")
+    if expect_flight is not None and in_flight != expect_flight:
+        fails.append(f"  expected {expect_flight} enemy bullets in flight at once, saw {in_flight}")
     want = sum(1 for n in shooters for _ in shooters[n])
     print(f"enemy bullets: {len(spawned)} spawned at frames {spawned}; "
-          f"{want} fire frame(s) reached (4 bullet slots max)")
+          f"{want} fire frame(s) reached (8 bullet slots max)")
     if want and not spawned:
         fails.append("  fire frames were reached but no enemy bullet appeared")
     for msg in fails[:30]:

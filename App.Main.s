@@ -44,6 +44,7 @@ ROUT2           equ  $4B0000
 Chiffre_Rout    equ  $4C0000
 ROUT3           equ  $4F0000     ; dragon Face + Der
 ROUT4           equ  $500000     ; dragon Mid + Back
+ROUT5           equ  $4E0000     ; fireball (enemy bullets)
 
 ; === FTA game constants ===
 Box_Lgn         equ  $1C
@@ -70,6 +71,7 @@ Mid_Shape       equ  $429004
 Back_Shape      equ  $42B004
 Robot_Shape     equ  $42C004
 TirAnim_Shape   equ  $42E004
+Fire_Shape      equ  $432004     ; PIC/FIREBALL.SHP (tools/make_fireball.py)
 Sidebar_Data    equ  $430000
 
 ; === Shape counts ===
@@ -87,6 +89,7 @@ Nb_Face         equ  16
 Nb_Der          equ  16
 Nb_Mid          equ  15
 Nb_Back         equ  16
+Nb_Fire         equ  20          ; 6 anim frames + depths 1-14
 Nb_Shape        equ  32
 Taille          equ  16
 
@@ -1722,7 +1725,7 @@ Invincible  da    0                  ; 1 = invincible (toggle with 'I')
 ; Object System Constants
 ; =====================================================================
 OBJ_SIZE     equ  8          ; bytes per object slot
-MAX_OBJECTS  equ  24         ; 8 scenery + 8 enemy + 4 player bullet + 4 enemy bullet
+MAX_OBJECTS  equ  28         ; 8 scenery + 8 enemy + 4 player bullet + 8 enemy bullet
 ; Object field offsets within each slot
 S_Coor_Hori  equ  0          ; horizontal world coordinate (16-bit)
 S_Profondeur equ  2          ; depth 0-15, $FFFF=inactive
@@ -1732,7 +1735,7 @@ S_Altitude   equ  6          ; vertical altitude (0=ground)
 SCENERY_END   equ  8          ; slots 0-7: scenery (tree/rock/bush)
 ENEMY_START   equ  8          ; slots 8-15: enemies (ship/trident/boss segments)
 BULLET_START  equ  16         ; slots 16-19: player bullets
-EBULLET_START equ  20         ; slots 20-23: enemy bullets
+EBULLET_START equ  20         ; slots 20-27: enemy bullets
 BULLET_NATURE equ  $81        ; FTA's bullet nature code
 EXPLO_NATURE  equ  $82        ; explosion (dying enemy)
 SHIP_NATURE   equ  $83        ; FTA's ship nature code
@@ -5319,6 +5322,26 @@ CompileSprites
             sta    _FrmCnt
             jsr    CompileOneType
 
+            ; --- ROUT5 ($4E0000): fireball, TABLE_ROUT entries 209-228 ---
+            stz    $00
+            sep    #$20
+            lda    #^ROUT5
+            sta    $02
+            stz    $03
+            rep    #$20
+            lda    #Tbl_Fire
+            sta    _FrmTblPtr
+            lda    #Fire_Shape
+            sta    _ShpBase
+            sep    #$20
+            lda    #^Fire_Shape
+            sta    _ShpBase+2
+            stz    _ShpBase+3
+            rep    #$20
+            lda    #Nb_Fire
+            sta    _FrmCnt
+            jsr    CompileOneType
+
             ; Restore DP
             lda    #0
             tcd
@@ -5867,6 +5890,30 @@ Tbl_Back
             da     3256,5,4       ; [14] 8x5
             da     3280,5,4       ; [15] 8x5
 
+
+; Fireball (enemy bullets): tools/make_fireball.py, original art
+Tbl_Fire
+            da     0,32,20       ; anim 0 (depth 0): 40x32
+            da     640,32,20     ; anim 1 (depth 0): 40x32
+            da     1280,32,20    ; anim 2 (depth 0): 40x32
+            da     1920,32,20    ; anim 3 (depth 0): 40x32
+            da     2560,32,20    ; anim 4 (depth 0): 40x32
+            da     3200,32,20    ; anim 5 (depth 0): 40x32
+            da     3840,25,16    ; depth 1: 32x25
+            da     4240,19,12    ; depth 2: 24x19
+            da     4468,16,10    ; depth 3: 20x16
+            da     4628,13,8     ; depth 4: 16x13
+            da     4732,10,6     ; depth 5: 12x10
+            da     4792,9,5      ; depth 6: 10x9
+            da     4837,7,4      ; depth 7: 8x7
+            da     4865,6,4      ; depth 8: 8x6
+            da     4889,5,3      ; depth 9: 6x5
+            da     4904,3,2      ; depth 10: 4x3
+            da     4910,3,2      ; depth 11: 4x3
+            da     4916,3,2      ; depth 12: 4x3
+            da     4922,3,2      ; depth 13: 4x3
+            da     4928,3,2      ; depth 14: 4x3
+
 ; =====================================================================
 ; ShapeInfo — data-driven shape lookup table
 ; 6 bytes per entry: baseShape (word), maxDepth|numAnim (word), animSpeed (word)
@@ -5886,7 +5933,7 @@ ShapeInfo
             da     92,0*256+15,0      ; ship:    base 92, 15 depths, 0 anim
             da     131,0*256+15,0     ; robot:   base 131, 15 depths, 0 anim
             da     122,4*256+5,2      ; trident: base 122, 5 depths, 4 anim, speed 2
-            da     107,6*256+10,0     ; ebullet: base 107: 6 rotation frames (depth 0) + sizes for depth 1-9; maxDepth 10 so depth >9 clamps to 9 (was 15: drew trident shapes)
+            da     209,6*256+15,0     ; ebullet: fireball, base 209: 6 anim frames (depth 0) + depths 1-14
             da     146,0*256+16,0     ; drgnHead: Face sprites, base 146, 16 depths
             da     178,0*256+15,0     ; drgnBody: Mid sprites, base 178, 15 depths
             da     193,0*256+16,0     ; drgnBodyB: Back sprites, base 193, 16 depths
@@ -5963,6 +6010,8 @@ AssetTbl
             adrl   _pTIRANIM
             adrl   $430000         ; SIDEBAR
             adrl   _pSIDEBAR
+            adrl   $432000         ; PIC/FIREBALL.SHP (enemy bullets)
+            adrl   _pFIRE
             adrl   LEVEL_BASE      ; LEVELS/L1.LVL (optional; see InitLevel)
             adrl   _pLEVEL
             adrl   0               ; sentinel
@@ -6013,6 +6062,8 @@ _pTIRANIM   da    15
             asc   'PIC/TIRANIM.SHP'
 _pSIDEBAR   da    7
             asc   'SIDEBAR'
+_pFIRE      da    16
+            asc   'PIC/FIREBALL.SHP'
 _pLEVEL     da    13
             asc   'LEVELS/L1.LVL'
 
@@ -6300,7 +6351,7 @@ BossSegLag  ds     2                    ; frames of lag between segments
 BossDirection ds   2                    ; 0=approaching (Mid), 1=retreating (Back)
 
 ; Enemy bullet velocity arrays (4 slots, word each)
-NUM_EBULLET_SLOTS equ 4
+NUM_EBULLET_SLOTS equ 8
 EBulletDAlt  ds     NUM_EBULLET_SLOTS*2  ; altitude velocity (signed, per frame)
 EBulletTimer ds     NUM_EBULLET_SLOTS*2  ; frames until next depth decrement
 EBulletScrX  ds     NUM_EBULLET_SLOTS*2  ; screen-space X offset (signed, from center)
@@ -6634,6 +6685,9 @@ Shape_Hauteur
 
             ; Back (entries 193-208, 16 depths)
             dfb    50,33,25,20,15,14,12,10,10,8,7,8,6,5,5,5
+
+            ; Fireball (entries 209-228: 6 anim frames, then depths 1-14)
+            dfb    32,32,32,32,32,32,25,19,16,13,10,9,7,6,5,3,3,3,3,3
 
 ; =====================================================================
 ; MULTI lookup tables (FTA's SPACE.S)

@@ -96,7 +96,7 @@ end
 
 local function state()
   local objs = {}
-  for slot = 0, 23 do
+  for slot = 0, 27 do   -- MAX_OBJECTS = 28
     local o = slot * 8
     local depth = w("ObjArray", o + 2)
     if depth ~= 0xFFFF then
