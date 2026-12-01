@@ -450,7 +450,10 @@ def compile_boss_palette(ev, idx):
     count, every (frames per set), n, pad, n x slot*2 (words), then
     count x n colours (words)."""
     where = f"event {idx} (boss palette)"
-    sets = ev["palette"]
+    if "palette" in ev and "damage_palette" in ev:
+        raise LevelError(f"{where}: use either palette or damage_palette")
+    by_damage = "damage_palette" in ev
+    sets = ev["damage_palette"] if by_damage else ev["palette"]
     if isinstance(sets, dict):
         sets = [sets]
     if not 1 <= len(sets) <= 16:
@@ -465,14 +468,21 @@ def compile_boss_palette(ev, idx):
     for k, st in enumerate(sets):
         if sorted(int(c, 16) for c in st) != slots:
             raise LevelError(f"{where}: colour set {k} must list the same slots as set 0")
-    every = ev.get("palette_every", 8)
-    if not 1 <= every <= 255:
+    every = 0 if by_damage else ev.get("palette_every", 8)
+    if not by_damage and not 1 <= every <= 255:
         raise LevelError(f"{where}: palette_every must be 1-255 frames")
     out = bytearray(struct.pack("<BBBB", len(sets), every, len(slots), 0))
     out += b"".join(struct.pack("<H", s_ * 2) for s_ in slots)
     for st in sets:
         byslot = {int(k, 16): v for k, v in st.items()}
         out += b"".join(struct.pack("<H", parse_colour(byslot[s_], where)) for s_ in slots)
+    if by_damage:
+        # hits taken (0 .. health-1) -> colour set, the sets spread evenly
+        # over the boss's health ("frames per set" 0 marks this mode)
+        health = ev.get("health", 10)
+        out += bytes(h * len(sets) // health for h in range(health))
+        if len(out) % 2:
+            out += b"\0"
     return bytes(out)
 
 
@@ -611,7 +621,7 @@ def compile_level(src):
             ev["_body_off"] = bbase + len(bdata)
             bdata += compile_boss_body(name, paths[name], ev.get("segments", 5),
                                        ev.get("overlap", 0.4))
-            if "palette" in ev:
+            if "palette" in ev or "damage_palette" in ev:
                 ev["_pal_off"] = bbase + len(bdata)
                 bdata += compile_boss_palette(ev, i)
     body = bytearray()

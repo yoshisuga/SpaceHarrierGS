@@ -137,9 +137,12 @@ def check_palette(frames, spec):
     cycling through all of them; once it has gone they're back to the
     colours from before it appeared."""
     ev = next(e for e in spec["events"] if e.get("op") == "boss")
-    if "palette" not in ev or "palette0" not in frames[0]:
+    by_damage = "damage_palette" in ev
+    if not ("palette" in ev or by_damage) or "palette0" not in frames[0]:
         return []
-    sets = ev["palette"] if isinstance(ev["palette"], list) else [ev["palette"]]
+    sets = ev["damage_palette"] if by_damage else ev["palette"]
+    sets = sets if isinstance(sets, list) else [sets]
+    health = ev.get("health", 10)
     want = [{int(k, 16): int(v.lstrip("#"), 16) for k, v in st.items()} for st in sets]
     slots = sorted(want[0])
     before = [frames[0]["palette0"][i] for i in slots]
@@ -150,6 +153,15 @@ def check_palette(frames, spec):
         if f["BossActive"]:
             alive_seen = True
             match = [k for k, st in enumerate(want) if g == [st[i] for i in slots]]
+            if by_damage:
+                # the set for the hits taken (BossHealth is read with the
+                # palette in the same frame)
+                stage = (health - f["BossHealth"]) * len(want) // health
+                if match != [stage] and stage in match:
+                    match = [stage]
+                if stage not in match:
+                    fails.append(f"  frame {f['n']}: {health - f['BossHealth']} hits taken, "
+                                 f"palette set {match}, want {stage}")
             if not match or g != sky:
                 fails.append(f"  frame {f['n']}: boss palette slots {g} (sky {sky}), want one of "
                              f"{[[st[i] for i in slots] for st in want]}")
@@ -158,9 +170,30 @@ def check_palette(frames, spec):
             fails.append(f"  frame {f['n']}: boss gone but slots {g}, were {before}")
     print(f"palette: slots {[f'{i:X}' for i in slots]} showed sets {sorted(seen)} of {len(want)}; "
           f"original {before}")
-    if alive_seen and len(seen) != len(want):
+    if alive_seen and len(seen) != len(want) and not by_damage:
         fails.append(f"  palette: only sets {sorted(seen)} of {len(want)} were shown")
+    if by_damage and spec.get("expect_boss_killed") and len(seen) != len(want):
+        fails.append(f"  damage palette: only sets {sorted(seen)} of {len(want)} were shown "
+                     "before it died")
     return fails[:10]
+
+
+def check_deflect(frames, spec):
+    """Shots that hit the body glance off: a player bullet (slots 16-19)
+    that moves sideways and climbs by the deflection step, and no body
+    segment ever explodes from it."""
+    defl, prev = 0, {}
+    for f in frames:
+        cur = {o["slot"]: o for o in f["objs"] if 16 <= o["slot"] < 20 and o["depth"] < 16}
+        for slot, o in cur.items():
+            p = prev.get(slot)
+            if p and o["alt"] - p["alt"] == 14 and o["hori"] != p["hori"]:
+                defl += 1
+        prev = cur
+    print(f"deflected shot frames: {defl}")
+    if spec.get("expect_deflect") and not defl:
+        return ["  no shot was deflected off the body"]
+    return []
 
 
 def main():
@@ -183,7 +216,8 @@ def main():
         # health and kill
         if (prev_health is not None and f["BossHealth"] != prev_health
                 and f["BossActive"] and prev_active):          # not at spawn
-            if f["BossHealth"] != prev_health - 1:
+            # (several shots can land in the same frame)
+            if not 0 <= f["BossHealth"] < prev_health:
                 fails.append(f"  frame {f['n']}: BossHealth {prev_health} -> {f['BossHealth']}")
         prev_health = f["BossHealth"]
         prev_active = f["BossActive"]
@@ -238,6 +272,7 @@ def main():
     print(f"health trace: {sorted({f['BossHealth'] for f in frames}, reverse=True)}; "
           f"exploded at frame {killed_at}")
     fails += check_palette(frames, spec)
+    fails += check_deflect(frames, spec)
     if len(sys.argv) > 4:
         fails += visual_contiguity(log, sys.argv[4], boss)
     if spec.get("expect_boss_killed") and killed_at is None:

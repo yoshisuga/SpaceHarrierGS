@@ -295,7 +295,11 @@ hitbox.
   hidden behind the sprite in front, the next one must reach that sprite.
   So the chain stays joined at any speed, distance and direction. Each segment uses
   the approaching (Mid) or moving-away (Back) sprites by its own direction.
-  The body is solid and absorbs shots (they are stopped, it is unharmed).
+  The body is solid, and shots that hit it are **deflected**: they glance
+  off sideways (away from the segment's centre) and climb until they leave
+  the screen, hitting nothing else. The same happens to any enemy that
+  can't be hurt right now (a shielded trident). Indestructible scenery
+  still just stops the shot.
 - Before frame 0 a **looping** path wraps around, so the body follows where
   the dragon was on its previous lap; a **non-looping** path extends
   backward along its first leg, so the dragon arrives already stretched
@@ -312,6 +316,20 @@ hitbox.
   Keys are colour slots (hex digit), values IIgs colours as 3 hex digits
   R G B (0-F each). Every set must list the same slots. The original
   colours come back when the boss is destroyed or leaves.
+
+  **Damage colours**: `"damage_palette"` instead of `"palette"` picks the
+  set by hits taken, spread evenly over `health`: with 4 sets and
+  `"health": 16`, hits 0-3 show set 0, 4-7 set 1, 8-11 set 2, 12-15 set 3,
+  and the 16th hit destroys it. The test dragon goes emerald, olive, tan,
+  crimson:
+
+  ```json
+  "health": 16,
+  "damage_palette": [ { "5": "093", "C": "0D5", "D": "062" },
+                      { "5": "8A1", "C": "BC2", "D": "560" },
+                      { "5": "874", "C": "B95", "D": "542" },
+                      { "5": "644", "C": "933", "D": "411" } ]
+  ```
   The game has ONE 16-colour palette, shared by everything, so a slot
   changes everywhere on screen, not just on the dragon:
 
@@ -332,15 +350,18 @@ hitbox.
   health, x (word), body table offset (word), palette table offset (word,
   0 = none). Body table: segments (byte), frames (word), then per head
   path frame, per segment: x (signed), alt, z, flags (bit 0 = moving
-  away). Palette table: sets, frames per set, slots n, pad, n x slot*2
-  (words), then per set n colours (words).
+  away). Palette table: sets, frames per set (0 = damage palette), slots
+  n, pad, n x slot*2 (words), then per set n colours (words); a damage
+  palette then has one byte per hit taken (0 .. health-1) giving the set.
 
 Tests: `levels/test_boss_chain.json` (the screenshots must show the dragon
 as ONE connected piece along its whole route; `tools/check_boss.py` counts
 connected blobs of drawn pixels) and `levels/test_boss.json` (shot down
 after `health` hits). Both fly a figure 8 with two bursts per approach and
-a cycling palette; the checker also verifies the palette slots in a
-ground and a sky palette every frame, and that they're restored after.
+a damage palette; the checker also verifies the palette slots (in a
+ground and a sky palette) against the hits taken every frame, that they're
+restored after, and (`"expect_deflect": true`) that shots glance off the
+body.
 
 ## Collisions
 
@@ -366,7 +387,8 @@ bullet's depth is within 1 of the target's and their sprites overlap
 horizontally at the target's depth: `|dx| * Decalage_Y[depth] / 16` (the
 on-screen distance between centres, in bytes) is less than half the sum of
 the two sprite widths. Altitude must be within 24 units unless the type is
-`OF_TALL`. An indestructible object stops the bullet and survives.
+`OF_TALL`. An indestructible scenery object stops the bullet and survives; an enemy
+that can't be hurt (dragon body, shield) deflects it.
 
 ## Binary layout (`.LVL`)
 

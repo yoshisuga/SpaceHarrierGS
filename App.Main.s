@@ -2196,6 +2196,27 @@ Shape_Action
             ldx    #BULLET_START*OBJ_SIZE
 :saLoop2    lda    ObjArray+S_Profondeur,x
             bmi    :saNext2        ; inactive
+            txa                     ; deflected? glance off sideways and up
+            sec
+            sbc    #BULLET_START*OBJ_SIZE
+            lsr
+            lsr
+            tay
+            lda    PBulDefl,y
+            beq    :saMove2
+            clc
+            adc    ObjArray+S_Coor_Hori,x
+            sta    ObjArray+S_Coor_Hori,x
+            lda    ObjArray+S_Altitude,x
+            and    #$00FF
+            clc
+            adc    #DEFL_RISE
+            cmp    #$100
+            bcc    :saAlt2
+            lda    #$FFFF           ; flew off the top: gone
+            bra    :saStore2
+:saAlt2     sta    ObjArray+S_Altitude,x
+:saMove2    lda    ObjArray+S_Profondeur,x
             inc                     ; bullet moves away from player
             cmp    #11             ; past max depth?
             bcc    :saStore2
@@ -2312,6 +2333,15 @@ CheckCollisions
             ldx    #BULLET_START*OBJ_SIZE
 :colBullet  lda    ObjArray+S_Profondeur,x
             BMIL   :colNextB       ; bullet inactive
+            txa                     ; deflected bullets hit nothing more
+            sec
+            sbc    #BULLET_START*OBJ_SIZE
+            lsr
+            lsr
+            tay
+            lda    PBulDefl,y
+            BNEL   :colNextB
+            lda    ObjArray+S_Profondeur,x
             sta    _colBDepth
             lda    ObjArray+S_Altitude,x
             and    #$00FF
@@ -2431,11 +2461,8 @@ CheckCollisions
 :colAAbs    cmp    #$18            ; within 24 altitude units?
             BCSL   :colNextT
 
-:colHit     ; HIT! Kill bullet
-            lda    #$FFFF
-            sta    ObjArray+S_Profondeur,x   ; kill bullet
-
-            ; Check if target is indestructible scenery
+:colHit     ; HIT! Indestructible target (the dragon's body, a shielded
+            ; enemy, indestructible scenery)?
             phy
             tya
             lsr
@@ -2444,7 +2471,32 @@ CheckCollisions
             lda    SlotBitTbl,y
             ply
             and    SlotIndestr
-            bne    :colNextB       ; indestructible — bullet dies, target stays
+            beq    :colKill
+            cpy    #ENEMY_START*OBJ_SIZE
+            bcc    :colStop         ; scenery: the bullet just stops
+            ; Enemy: the shot glances off, away from the target's centre
+            lda    ObjArray+S_Coor_Hori,x
+            sec
+            sbc    ObjArray+S_Coor_Hori,y
+            bmi    :colDefL         ; bullet left of the target's centre
+            lda    #DEFL_DX
+            bra    :colDefSet
+:colDefL    lda    #0-DEFL_DX
+:colDefSet  pha
+            txa
+            sec
+            sbc    #BULLET_START*OBJ_SIZE
+            lsr
+            lsr
+            tay
+            pla
+            sta    PBulDefl,y
+            BRL    :colNextB
+:colStop    lda    #$FFFF
+            sta    ObjArray+S_Profondeur,x   ; kill bullet
+            BRL    :colNextB
+:colKill    lda    #$FFFF
+            sta    ObjArray+S_Profondeur,x   ; kill bullet
 
             ; Boss head: lose health instead of exploding (BossHit)
             lda    _colNature
@@ -2537,6 +2589,14 @@ Tir_Action
 :noFire     rts                      ; all slots full or no fire
 
 :fireOk     stz    ObjArray+S_Profondeur,x ; depth 0 (foreground)
+            txa                       ; not deflected (PBulDefl)
+            sec
+            sbc    #BULLET_START*OBJ_SIZE
+            lsr
+            lsr
+            tay
+            lda    #0
+            sta    PBulDefl,y
             lda    #BULLET_NATURE
             sta    ObjArray+S_Nature,x
             ; Altitude: pixels above ground, scaled for /32 in Print_Shape
@@ -3224,6 +3284,7 @@ LevelBoss
             ldal   LEVEL_BASE+7,x
             and    #$00FF
             sta    BossHealth
+            sta    BossMaxHealth
             ldal   LEVEL_BASE+8,x
             sta    _wvX
             sta    BossXOfs
@@ -3338,6 +3399,17 @@ LevelBoss
             lda    BossPalEvery
             dec
             sta    BossPalTimer
+            ; damage stages (frames per set 0): after the colour sets
+            lda    BossPal
+            clc
+            adc    #4
+            adc    BossPalN2        ; first colour set
+            ldx    BossPalCount
+:lbStg      clc
+            adc    BossPalN2
+            dex
+            bne    :lbStg
+            sta    BossPalStages
             jsr    BossPalApply
 :lbRts      rts
 
@@ -3403,6 +3475,8 @@ BossPalRestore
 BossPalTick
             lda    BossPal
             beq    :bptRts
+            lda    BossPalEvery
+            beq    :bptRts          ; damage palette: changes on hits
             lda    BossPalCount
             cmp    #2
             bcc    :bptRts          ; one set: nothing to cycle
@@ -3561,9 +3635,27 @@ BossHit
             beq    :bhKill
             dec
             sta    BossHealth
-            bne    :bhRts
-:bhKill     jsr    BossKill
+            beq    :bhKill
+            ; damage palette: colour set for the hits taken so far
+            lda    BossPal
+            beq    :bhRts
+            lda    BossPalEvery
+            bne    :bhRts           ; a cycling palette, not by damage
+            lda    BossMaxHealth
+            sec
+            sbc    BossHealth       ; hits taken
+            clc
+            adc    BossPalStages
+            tax
+            ldal   LEVEL_BASE,x
+            and    #$00FF
+            cmp    BossPalPhase
+            beq    :bhRts
+            sta    BossPalPhase
+            jsr    BossPalApply
 :bhRts      rts
+:bhKill     jsr    BossKill
+            rts
 
 ; BossKill — explode the head and every body segment
 BossKill
@@ -6587,6 +6679,11 @@ BossPalN2   ds     2                    ; slots * 2
 BossPalPhase ds    2                    ; set shown
 BossPalTimer ds    2                    ; frames until the next set
 BossPalSave ds     32                   ; the slots' original colours
+BossPalStages ds   2                    ; damage palette: hits -> set table
+BossMaxHealth ds   2                    ; health at spawn
+PBulDefl    ds     8                    ; per player bullet: deflected x step (0 = no)
+DEFL_DX     equ    6                    ; deflected shot: world x per frame
+DEFL_RISE   equ    14                   ; ...and altitude per frame
 
 ; Enemy bullet velocity arrays (4 slots, word each)
 NUM_EBULLET_SLOTS equ 8
