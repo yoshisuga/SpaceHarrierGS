@@ -4638,7 +4638,8 @@ Print_Shape
             and    #OF_SOLID
             BEQL   :noPlHit
             ; When: scenery uses Z (Z < max(16, ScrollSpeed), so fast
-            ; speeds can't skip past depth 0); enemies (no Z yet): depth 0-1
+            ; speeds can't skip past depth 0); path enemies Z < 16; the rest
+            ; (boss body, enemy bullets): depth 0
             ldx    _Exploreur
             cpx    #SCENERY_END*OBJ_SIZE
             bcc    :plhZ            ; scenery: Z rule
@@ -4666,8 +4667,8 @@ Print_Shape
             cmp    _plTmp
             BCSL   :noPlHit
             bra    :plhBox
-:plhEnDepth lda    _Profondeur
-            cmp    #2
+:plhEnDepth lda    _Profondeur      ; boss body, bullets, old enemies:
+            cmp    #1               ; only at depth 0 (closest)
             BCSL   :noPlHit
 :plhBox     ; Horizontal (bytes). Columns can be negative (left overhang),
             ; so bias everything by $100 and compare unsigned.

@@ -314,7 +314,9 @@ frame:
 
 1. **It reaches the player's plane.** For scenery: `Z < max(16, speed)`,
    meaning it would pass the player within one frame. A fast speed can't
-   skip over it. Enemies (no Z yet) use depth 0-1.
+   skip over it. Path enemies (wave members, the dragon's head): `Z < 16`,
+   depth 0. The dragon's body and enemy bullets: depth 0. So nothing
+   hits the player until it is at the closest depth.
 2. **Its drawn sprite box overlaps the Harrier hitbox.** The box is the
    sprite's real width (`Shape_Largeur`, recorded when the sprite is
    compiled) by its height (`Shape_Hauteur`), at its screen position. The
