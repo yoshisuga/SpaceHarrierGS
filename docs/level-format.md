@@ -286,7 +286,7 @@ script:
    screen box, finds the pixels actually drawn there and compares the two.
    The Harrier is checked too, which confirms the screenshot geometry.
 
-Output goes to `.mametest/levelcheck/`: `report.txt`, one annotated image
+Output goes to `test/levelcheck/`: `report.txt`, one annotated image
 per step (red = expected box, cyan = drawn pixels) and `sheet.png`. The
 script exits with status 1 if any object is missing or misplaced by more
 than 2 pixels.

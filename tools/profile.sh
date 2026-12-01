@@ -4,7 +4,7 @@
 # Usage: tools/profile.sh [seconds]   (default 4)
 set -e
 cd "$(dirname "$0")/.."
-OUT="$(pwd)/.mametest"
+OUT="$(pwd)/test"
 mkdir -p "$OUT"
 PROFILE_SYMS=$(python3 tools/syms.py MAINSEG_Output.txt Decalage_Y LevelStep)
 export PROFILE_SYMS PROFILE_SECS="${1:-4}" PROFILE_OUT="$OUT/profile.txt"

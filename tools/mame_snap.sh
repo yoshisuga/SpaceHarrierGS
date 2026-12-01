@@ -7,11 +7,11 @@
 #               GS/OS boot takes ~60s of emulated time)
 #   disk.2mg    game disk built by build.sh (default ./SpaceHarrier.2mg)
 #
-# How: copies your System 6 HDV to .mametest/test.hdv (your original is never
+# How: copies your System 6 HDV to test/test.hdv (your original is never
 # modified), replaces SYSTEM/Start with the game so it launches at boot, and
 # copies the game assets to the volume root (the game opens files by partial
 # path, which resolves to the boot volume when launched at startup).
-# Snapshots land in .mametest/snap/apple2gs/NNNN.png.
+# Snapshots land in test/snap/apple2gs/NNNN.png.
 # MAME_LUA=path overrides the autoboot script (tools/leveltest.sh uses it).
 set -e
 cd "$(dirname "$0")/.."
@@ -20,7 +20,7 @@ TIMES="${1:-70,72,74}"
 DISK="${2:-$ROOT/SpaceHarrier.2mg}"
 MAME_DIR="$HOME/Code/personal/mame"
 BASE_HDV="$MAME_DIR/software/mbp.hdv"
-OUT="$ROOT/.mametest"
+OUT="$ROOT/test"
 CADIUS="$ROOT/cadius"
 VOL=/GSHARDDRIVE
 

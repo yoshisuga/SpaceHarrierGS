@@ -12,7 +12,7 @@
 # 2. Boots it via tools/mame_snap.sh with tools/mame_levelprobe.lua, which
 #    snapshots each listed LevelStep and logs the object table shown.
 # 3. Runs tools/check_level_shots.py: expected vs actual sprite boxes,
-#    annotated images and a report in .mametest/levelcheck/.
+#    annotated images and a report in test/levelcheck/.
 # 4. If the level has "expect": "hit"/"miss" on place events, runs
 #    tools/check_collisions.py. "probe_harrier" in the JSON moves the
 #    Harrier at given steps (test only; the compiler ignores it).
@@ -23,7 +23,7 @@ LEVEL="${1:?usage: tools/leveltest.sh level.json [steps]}"
 # Steps to screenshot: 2nd argument, else the level's "probe_steps"
 STEPS="${2:-$(python3 -c 'import json,sys
 print(",".join(str(s) for s in json.load(open(sys.argv[1])).get("probe_steps", [1])))' "$LEVEL")}"
-OUT="$ROOT/.mametest"
+OUT="$ROOT/test"
 DISK="$OUT/leveltest.2mg"
 
 mkdir -p "$OUT" build

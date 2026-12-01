@@ -1,3 +1,3 @@
-.mametest/
+test/
 tools/__pycache__/
 build/
