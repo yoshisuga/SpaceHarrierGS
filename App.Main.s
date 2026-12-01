@@ -2212,7 +2212,8 @@ Shape_Action
             FIN
 
             ; --- Enemy bullet slots (16-19): timer-based depth ---
-EBUL_TICK   equ    2                ; frames between depth decrements
+EBUL_TICK   equ    4                ; frames between depth decrements (bullet speed:
+                                    ; higher = slower; EBulRecip follows it)
             ldx    #EBULLET_START*OBJ_SIZE
             ldy    #0               ; velocity/timer array index
 :ebLoop     lda    ObjArray+S_Profondeur,x
@@ -4189,18 +4190,24 @@ CalcBulletAltVel
 _cbvSign    ds  2
 _cbvIdx     ds  2
 
-; Reciprocal table: EBulRecip[depth] = 256 / (depth * EBUL_TICK)
-; EBUL_TICK = 2, so totalFrames = depth*2
+; Reciprocal table: EBulRecip[depth] = 256 / (depth * EBUL_TICK), so a
+; bullet's sideways/vertical steering is spread over its whole flight
+; (depth * EBUL_TICK frames). Computed from EBUL_TICK; depths 0-14.
 EBulRecip   dfb    0                   ; depth 0: unused
-            dfb    128                 ; depth 1: 256/2
-            dfb    64                  ; depth 2: 256/4
-            dfb    43                  ; depth 3: 256/6
-            dfb    32                  ; depth 4: 256/8
-            dfb    26                  ; depth 5: 256/10
-            dfb    21                  ; depth 6: 256/12
-            dfb    18                  ; depth 7: 256/14
-            dfb    16                  ; depth 8: 256/16
-            dfb    14                  ; depth 9: 256/18
+            dfb    256/{1*EBUL_TICK}     ; depth 1
+            dfb    256/{2*EBUL_TICK}     ; depth 2
+            dfb    256/{3*EBUL_TICK}     ; depth 3
+            dfb    256/{4*EBUL_TICK}     ; depth 4
+            dfb    256/{5*EBUL_TICK}     ; depth 5
+            dfb    256/{6*EBUL_TICK}     ; depth 6
+            dfb    256/{7*EBUL_TICK}     ; depth 7
+            dfb    256/{8*EBUL_TICK}     ; depth 8
+            dfb    256/{9*EBUL_TICK}     ; depth 9
+            dfb    256/{10*EBUL_TICK}     ; depth 10
+            dfb    256/{11*EBUL_TICK}     ; depth 11
+            dfb    256/{12*EBUL_TICK}     ; depth 12
+            dfb    256/{13*EBUL_TICK}     ; depth 13
+            dfb    256/{14*EBUL_TICK}     ; depth 14
 
 ; =====================================================================
 ; TestEnemyBullet — DEBUG: boss-style burst fire aimed at player
