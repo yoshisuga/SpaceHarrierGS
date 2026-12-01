@@ -1,33 +1,40 @@
 {
-  "name": "Boss chain test: the dragon body looks like one piece along its whole route",
+  "name": "Boss chain test: the dragon flies a figure 8 and its body looks like one piece all the way round",
   "theme": 0,
   "speed": 16,
   "probe_steps": [
     1,
-    7,
-    13,
-    19,
-    25,
-    31,
-    37,
+    8,
+    15,
+    22,
+    29,
+    36,
     43,
-    49,
-    55,
-    61,
-    67,
-    73,
-    79,
+    50,
+    57,
+    64,
+    71,
+    78,
     85,
-    91,
-    97,
-    103,
-    109,
-    115,
-    121,
-    127
+    92,
+    99,
+    106,
+    113,
+    120,
+    127,
+    134,
+    141,
+    148,
+    155,
+    162,
+    169,
+    176,
+    183,
+    190,
+    197
   ],
   "probe_trace": true,
-  "probe_frames": 135,
+  "probe_frames": 205,
   "probe_invincible": true,
   "probe_harrier": [
     {
@@ -39,6 +46,7 @@
   "check_boss": true,
   "paths": {
     "dragon_test": {
+      "smooth": true,
       "keys": [
         {
           "t": 0,
@@ -47,61 +55,18 @@
           "depth": 12
         },
         {
-          "t": 20,
-          "x": -50,
-          "alt": 80,
-          "depth": 7
-        },
-        {
-          "t": 36,
-          "x": -20,
-          "alt": 60,
-          "depth": 3
-        },
-        {
-          "t": 48,
-          "x": 20,
-          "alt": 50,
-          "depth": 1
-        },
-        {
-          "t": 58,
-          "x": 0,
-          "alt": 45,
-          "depth": 0
-        },
-        {
-          "t": 68,
-          "x": -25,
-          "alt": 55,
-          "depth": 1
-        },
-        {
-          "t": 80,
-          "x": 20,
-          "alt": 65,
-          "depth": 2
-        },
-        {
-          "t": 92,
-          "x": -10,
-          "alt": 60,
-          "depth": 1
-        },
-        {
-          "t": 102,
-          "x": 0,
-          "alt": 70,
-          "depth": 3
-        },
-        {
-          "t": 120,
-          "x": 60,
-          "alt": 110,
-          "depth": 12
+          "t": 24,
+          "figure8": {
+            "period": 160,
+            "width": 20,
+            "near": 0,
+            "far": 10,
+            "alt_near": 45,
+            "alt_far": 95
+          }
         }
       ],
-      "loop": 0
+      "loop": 24
     }
   },
   "events": [

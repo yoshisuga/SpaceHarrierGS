@@ -99,11 +99,132 @@ PATH_INDEX = {}
 PATHS = {}                 # name -> source path dict (for boss bodies)
 
 
-def compile_path(name, p):
-    """Sample a keyframe path at every frame -> (frames bytes, n, loop)."""
-    keys = sorted(p.get("keys", []), key=lambda k: k["t"])
+FIELDS = ("x", "alt", "depth")
+FIG8_POINTS = 16           # keys generated per figure-8 lap
+
+
+def expand_figure8(name, k):
+    """A {"t": T, "figure8": {...}} key -> the keys of a figure 8 lying flat
+    on the ground (seen from above), one key every period/16 frames (use
+    "smooth": true on the path for a curve through them).
+
+    "lobes": "near_far" (default): one lobe close to the player, one far
+    away, crossing at mid depth. x = width*sin(2a), depth from cos(a):
+    starts at the far tip, sweeps right and in, crosses, swings left, comes
+    straight at the player at the near tip, swings right, crosses back.
+    "lobes": "left_right": the lobes sit either side, crossing in the
+    middle; x = width*sin(a), depth from sin(2a); starts at the crossing.
+    (Up close only about x -20..20 is on screen, so near_far is the one
+    that comes at the player.)
+
+    Altitude follows depth: alt_near at `near`, alt_far at `far` (or one
+    "alt" for both). "laps" repeats it; "flip" mirrors it left/right."""
+    import math
+    f = k["figure8"]
+    t0, period = k["t"], f.get("period", 120)
+    if not isinstance(period, int) or period < 8:
+        raise LevelError(f"path {name}: figure8 period must be a whole number >= 8 frames")
+    width, near, far = f.get("width", 25), f.get("near", 1), f.get("far", 8)
+    alt_near, alt_far = f.get("alt_near", f.get("alt", 60)), f.get("alt_far", f.get("alt", 60))
+    laps, flip = f.get("laps", 1), -1 if f.get("flip") else 1
+    lobes = f.get("lobes", "near_far")
+    if lobes not in ("near_far", "left_right"):
+        raise LevelError(f"path {name}: figure8 lobes must be near_far or left_right")
+    if not 0 <= near < far <= 15:
+        raise LevelError(f"path {name}: figure8 needs 0 <= near < far <= 15")
+    mid, half = (near + far) / 2, (far - near) / 2
+    keys = []
+    for i in range(FIG8_POINTS * laps + 1):
+        a = 2 * math.pi * i / FIG8_POINTS
+        if lobes == "near_far":
+            x, depth = width * math.sin(2 * a), mid + half * math.cos(a)
+        else:
+            x, depth = width * math.sin(a), mid + half * math.sin(2 * a)
+        u = (far - depth) / (far - near)          # 0 far .. 1 near
+        keys.append({"t": t0 + period * i / FIG8_POINTS, "x": flip * x,
+                     "alt": alt_far + (alt_near - alt_far) * u, "depth": depth})
+    return keys
+
+
+def path_keys(name, p):
+    """A path's keys, sorted, with figure8 keys expanded and "repeat"
+    unrolled (shared by compile_path and path_trail)."""
+    keys = []
+    for k in p.get("keys", []):
+        keys += expand_figure8(name, k) if "figure8" in k else [k]
+    keys.sort(key=lambda k: k["t"])
     if not keys or keys[0]["t"] != 0:
         raise LevelError(f"path {name}: keys must start at t=0")
+    span = round(keys[-1]["t"]) + 1
+    reps = p.get("repeat", 1)
+    if reps > 1:
+        keys = [dict(k, t=k["t"] + r * span) for r in range(reps) for k in keys]
+    if keys[-1]["t"] != round(keys[-1]["t"]):
+        raise LevelError(f"path {name}: the last key must be on a whole frame")
+    return keys
+
+
+def key_point(keys, t, smooth=False, loop=None):
+    """(x, alt, depth) at time t. Straight lines between keys, or with
+    "smooth" a curve through them (Catmull-Rom: each key's direction is
+    taken from its neighbours; on a looping path whose last key matches
+    the key at the loop frame, the curve wraps around the loop seamlessly)."""
+    if t <= keys[0]["t"]:
+        k = keys[0]
+        return tuple(k.get(f, 0) for f in FIELDS)
+    if t >= keys[-1]["t"]:
+        k = keys[-1]
+        return tuple(k.get(f, 0) for f in FIELDS)
+    i = next(j for j in range(len(keys) - 1) if keys[j]["t"] <= t <= keys[j + 1]["t"])
+    a, b = keys[i], keys[i + 1]
+    dt = b["t"] - a["t"]
+    u = 0 if dt == 0 else (t - a["t"]) / dt
+    if not smooth or dt == 0:
+        return tuple(a.get(f, 0) + (b.get(f, 0) - a.get(f, 0)) * u for f in FIELDS)
+    # neighbours (wrapping on a closed loop)
+    li = None
+    if loop is not None:
+        li = next((j for j, k in enumerate(keys) if k["t"] == loop), None)
+        if li is not None and any(abs(keys[li].get(f, 0) - keys[-1].get(f, 0)) > 1e-6 for f in FIELDS):
+            li = None
+    def prev_of(j):
+        if j > 0:
+            return keys[j - 1], keys[j]["t"] - keys[j - 1]["t"]
+        return None, 0
+    def next_of(j):
+        if j < len(keys) - 1:
+            return keys[j + 1], keys[j + 1]["t"] - keys[j]["t"]
+        return None, 0
+    def tangent(j):
+        pk, pdt = prev_of(j)
+        nk, ndt = next_of(j)
+        if li is not None and j == len(keys) - 1:
+            nk, ndt = next_of(li)
+        if li is not None and j == li:
+            pk, pdt = prev_of(len(keys) - 1)
+        out = []
+        for f in FIELDS:
+            v = keys[j].get(f, 0)
+            if pk is not None and nk is not None:
+                out.append((nk.get(f, 0) - pk.get(f, 0)) / (pdt + ndt))
+            elif nk is not None:
+                out.append((nk.get(f, 0) - v) / ndt)
+            elif pk is not None:
+                out.append((v - pk.get(f, 0)) / pdt)
+            else:
+                out.append(0)
+        return out
+    ma, mb = tangent(i), tangent(i + 1)
+    h00, h10 = 2 * u**3 - 3 * u**2 + 1, u**3 - 2 * u**2 + u
+    h01, h11 = -2 * u**3 + 3 * u**2, u**3 - u**2
+    return tuple(h00 * a.get(f, 0) + h10 * dt * ma[n] + h01 * b.get(f, 0) + h11 * dt * mb[n]
+                 for n, f in enumerate(FIELDS))
+
+
+def compile_path(name, p):
+    """Sample a keyframe path at every frame -> (frames bytes, n, loop)."""
+    keys = path_keys(name, p)
+    span = (round(keys[-1]["t"]) + 1) // p.get("repeat", 1)
     fire = set(p.get("fire", []))
     # "open": [[from, to], ...] frame ranges (inclusive) in which an animated
     # enemy plays its open animation at any depth (flag bit 1)
@@ -124,29 +245,23 @@ def compile_path(name, p):
     if not 1 <= reps <= 16:
         raise LevelError(f"path {name}: repeat must be 1-16")
     if reps > 1:
-        span = keys[-1]["t"] + 1
-        keys = [dict(k, t=k["t"] + r * span) for r in range(reps) for k in keys]
         fire = {f + r * span for r in range(reps) for f in fire}
         opened = {f + r * span for r in range(reps) for f in opened}
         shielded = {f + r * span for r in range(reps) for f in shielded}
-    last = keys[-1]["t"]
+    last = round(keys[-1]["t"])
+    loop = p.get("loop")
     if shield_spec == "closed":
         shielded = set(range(last + 1)) - opened
     for f in fire:
         if not 0 <= f <= last:
             raise LevelError(f"path {name}: fire frame {f} outside 0..{last}")
     out = bytearray()
+    smooth = p.get("smooth", False)
     for t in range(last + 1):
-        for a, b in zip(keys, keys[1:]):
-            if a["t"] <= t <= b["t"]:
-                u = 0 if b["t"] == a["t"] else (t - a["t"]) / (b["t"] - a["t"])
-                lerp = lambda f, d=0: a.get(f, d) + (b.get(f, d) - a.get(f, d)) * u
-                break
-        else:
-            lerp = lambda f, d=0: keys[0].get(f, d)
-        x = round(lerp("x"))
-        alt = round(lerp("alt"))
-        z = round(lerp("depth") * 16)
+        px, palt, pdepth = key_point(keys, t, smooth, loop)
+        x = round(px)
+        alt = round(palt)
+        z = round(pdepth * 16)
         if not -128 <= x <= 127:
             raise LevelError(f"path {name} frame {t}: x {x} outside -128..127")
         if not 0 <= alt <= 255:
@@ -155,7 +270,6 @@ def compile_path(name, p):
         out += struct.pack("<bBBB", x, alt, z,
                            (1 if t in fire else 0) | (2 if t in opened else 0)
                            | (4 if t in shielded else 0))
-    loop = p.get("loop")
     if loop is not None and not 0 <= loop <= last:
         raise LevelError(f"path {name}: loop frame outside 0..{last}")
     return struct.pack("<HH", last + 1, 0xFFFF if loop is None else loop) + out
@@ -164,16 +278,13 @@ def compile_path(name, p):
 def path_trail(name, p):
     """The head's route as a function of continuous time t (frames).
 
-    Same keys / repeat unrolling as compile_path. Before frame 0 a looping
-    path wraps around its loop; a non-looping one extends backward along
-    its first leg (so a boss arrives already stretched out)."""
-    keys = sorted(p.get("keys", []), key=lambda k: k["t"])
-    reps = p.get("repeat", 1)
-    if reps > 1:
-        span = keys[-1]["t"] + 1
-        keys = [dict(k, t=k["t"] + r * span) for r in range(reps) for k in keys]
-    last = keys[-1]["t"]
+    Same keys as compile_path. Before frame 0 a looping path wraps around
+    its loop; a non-looping one extends backward along its first leg (so a
+    boss arrives already stretched out)."""
+    keys = path_keys(name, p)
+    last = round(keys[-1]["t"])
     loop = p.get("loop")
+    smooth = p.get("smooth", False)
 
     def at(t):
         if t < 0:
@@ -183,17 +294,10 @@ def path_trail(name, p):
             elif len(keys) > 1 and keys[1]["t"] > 0:
                 a, b = keys[0], keys[1]
                 u = t / (b["t"] - a["t"])
-                return tuple(a.get(f, 0) + (b.get(f, 0) - a.get(f, 0)) * u
-                             for f in ("x", "alt", "depth"))
+                return tuple(a.get(f, 0) + (b.get(f, 0) - a.get(f, 0)) * u for f in FIELDS)
             else:
                 t = 0
-        for a, b in zip(keys, keys[1:]):
-            if a["t"] <= t <= b["t"]:
-                u = 0 if b["t"] == a["t"] else (t - a["t"]) / (b["t"] - a["t"])
-                return tuple(a.get(f, 0) + (b.get(f, 0) - a.get(f, 0)) * u
-                             for f in ("x", "alt", "depth"))
-        k = keys[-1] if t > last else keys[0]
-        return (k.get("x", 0), k.get("alt", 0), k.get("depth", 0))
+        return key_point(keys, t, smooth, loop)
     return at, last
 
 
@@ -243,12 +347,28 @@ def sprite_box(pt, sizes):
 def box_overlap(a, b):
     """How much two boxes overlap, as a fraction of the smaller one, in
     the worse of the two directions (negative = apart)."""
-    ox = (min(a[2], b[2]) - max(a[0], b[0])) / min(a[2] - a[0], b[2] - b[0])
-    oy = (min(a[3], b[3]) - max(a[1], b[1])) / min(a[3] - a[1], b[3] - b[1])
+    # (each box gets BOX_SLACK px of margin: far away the sprites are a
+    # few px tall and the whole-depth projection jumps by more than that)
+    sl = BOX_SLACK
+    ox = (min(a[2], b[2]) - max(a[0], b[0]) + 2 * sl) / (min(a[2] - a[0], b[2] - b[0]) + 2 * sl)
+    oy = (min(a[3], b[3]) - max(a[1], b[1]) + 2 * sl) / (min(a[3] - a[1], b[3] - b[1]) + 2 * sl)
     return min(ox, oy)
 
 
 MIN_BOX_OVERLAP = 0.3   # a segment must cover this much of its neighbour
+HEAD_OVERLAP = 0.6      # ...more for the head: its drawn pixels are round,
+                        # far from filling its box at the jaw
+HIDDEN = 0.6            # a segment this much inside the box in front is hidden
+
+
+def covered(box, front):
+    """Fraction of box's area inside front."""
+    w = min(box[2], front[2]) - max(box[0], front[0])
+    h = min(box[3], front[3]) - max(box[1], front[1])
+    if w <= 0 or h <= 0:
+        return 0.0
+    return w * h / ((box[2] - box[0]) * (box[3] - box[1]))
+BOX_SLACK = 4
 
 
 def compile_boss_body(name, p, segs, overlap):
@@ -271,27 +391,37 @@ def compile_boss_body(name, p, segs, overlap):
             # dive barely moves the ground points on screen, but the
             # sprites shrink away from each other)
             ppx, ppy = screen_pos(prev)
+
+            def seg(t):
+                """Segment at time t: point, moving away?, its sprite sizes
+                (Back sprites when moving away = depth grows with time;
+                they're much narrower than the side-on Mid ones)."""
+                cur = at(t)
+                away = at(t + 0.25)[2] > cur[2]
+                return cur, away, (BACK_SZ if away else BODY_SZ)
             while True:
                 t -= 0.05
-                cur = at(t)
-                cw = width_at(BODY_W, cur)
-                if box_overlap(prev_box, sprite_box(cur, BODY_SZ)) < MIN_BOX_OVERLAP:
+                cur, away, sizes = seg(t)
+                cw = width_at([w for w, _ in sizes], cur)
+                if box_overlap(prev_box, sprite_box(cur, sizes)) < (HEAD_OVERLAP if k == 0 else MIN_BOX_OVERLAP):
                     t += 0.05
-                    cur = at(t)
-                    cw = width_at(BODY_W, cur)
+                    cur, away, sizes = seg(t)
+                    cw = width_at([w for w, _ in sizes], cur)
                     break
                 cpx, cpy = screen_pos(cur)
                 if (cpx - ppx) ** 2 + (cpy - ppy) ** 2 >= (overlap * (prev_w + cw) / 2) ** 2:
                     break
                 if t < f - 400:
                     break
-            # moving away (Back sprites) = its depth increases with time
-            ahead = at(t + 0.25)
-            away = 1 if ahead[2] > cur[2] else 0
             x, alt, z = quantize(cur)
-            out += struct.pack("<bBBB", x, alt, z, away)
+            out += struct.pack("<bBBB", x, alt, z, 1 if away else 0)
             prev, prev_w = cur, cw
-            prev_box = sprite_box(cur, BODY_SZ)
+            # a segment mostly hidden behind the sprite in front of it (a
+            # big near head) can't link the chain on screen: then the next
+            # one must reach that front sprite too
+            box = sprite_box(cur, sizes)
+            if covered(box, prev_box) < HIDDEN:
+                prev_box = box
     return bytes(out)
 
 

@@ -29,8 +29,9 @@ is dead):
 | `boss` | A dragon: head on a path, a contiguous body of up to 7 segments, `health` hits (see Bosses) |
 | `loop` / `end` | Restart from distance 0 / stop events |
 
-**Enemy paths** (timed in frames): `keys` (x, altitude, depth; smoothly
-interpolated), `fire` (aimed bullet on those frames), `open` (trident opens
+**Enemy paths** (timed in frames): `keys` (x, altitude, depth; straight
+lines between keys, or curves with `smooth`; a key can be a whole
+`figure8`), `fire` (aimed bullet on those frames), `open` (trident opens
 up at any depth and can't collide), `shield` (immune to shots; `"closed"` =
 whenever not open), `repeat` (play N times), `loop` (jump back instead of
 ending). Enemy types: `ship`, `robot`, `trident`.
@@ -155,8 +156,12 @@ defined once at the top level of the JSON and used by `wave` events.
 ]
 ```
 
-- **Keys** are linearly interpolated at every frame from `t: 0` to the
-  last key. `x` is relative to the camera (like scenery) plus the member's
+- **Keys** are interpolated at every frame from `t: 0` to the last key:
+  in straight lines, or with `"smooth": true` on the path along a curve
+  through them (each key's direction comes from its neighbours; on a
+  looping path whose last key is where the loop frame is, the curve wraps
+  round seamlessly). The compiler stores one position per frame either
+  way, so smooth paths cost nothing in the game. `x` is relative to the camera (like scenery) plus the member's
   offset, from -128 to 127. `alt` is 0-255. `depth` is 0 (at the player)
   to 15 (the horizon) and can be fractional (`z = depth * 16`).
 - **`fire`** lists the path frames on which the enemy fires one bullet
@@ -174,6 +179,35 @@ defined once at the top level of the JSON and used by `wave` events.
   (the same per-slot indestructible bit as placed scenery).
 - **`loop`** is the frame to jump back to after the last one, or `null`
   to remove the enemy when the path ends.
+
+**Figure 8**: a key with a `figure8` instead of x/alt/depth expands into
+a figure 8 lying flat on the ground (seen from above), starting at its
+`t`. Use it with `"smooth": true`.
+
+```json
+"boss_eight": {
+  "smooth": true,
+  "keys": [ { "t": 0,  "x": 60, "alt": 110, "depth": 12 },
+            { "t": 24, "figure8": { "period": 160, "width": 20, "near": 0, "far": 10,
+                                    "alt_near": 45, "alt_far": 95 } } ],
+  "loop": 24
+}
+```
+
+- `period`: frames per lap (whole number, at least 8); `laps` (default 1).
+- `lobes`: `"near_far"` (default) puts one lobe close to the player and
+  one far away, crossing at mid depth. It starts at the far tip, sweeps
+  right and in, crosses, swings left, comes straight at the player at the
+  near tip, swings right and crosses back. `"left_right"` puts the lobes
+  either side, crossing in the middle (its closest points are off to the
+  sides: up close only about x -20..20 is on screen).
+- `width`: how far it swings either side (x). `near` / `far`: the depth
+  range (0-15). `alt_near` / `alt_far`: the height at the near and far
+  ends, in between by depth (or one `alt`). `flip`: mirror left/right.
+- To loop it, set the path's `loop` to the figure 8's `t`: the last key
+  is back at the start, so a smooth path flows straight into the next lap.
+- Up close, keep the height low enough for the sprite to fit on screen:
+  the dragon's head at depth 0 needs `alt` about 60 or less.
 
 **`repeat`** (optional, 1-16) plays the path's keys that many times back
 to back, fire frames included (the compiler unrolls them).
@@ -249,7 +283,12 @@ hitbox.
   sits `overlap` x the average sprite width from the one in front
   (default 0.4, smaller = tighter), using the engine's exact projection
   (whole-number depth, integer maths) and the real dragon sprite sizes.
-  So the chain stays joined at any speed and distance. Each segment uses
+  It also stops a segment early if its on-screen box would stop
+  overlapping the one in front (a head-on dive barely moves the ground
+  points but the sprites shrink apart), with a deeper overlap required on
+  the head (its drawn pixels are round), and when a segment is mostly
+  hidden behind the sprite in front, the next one must reach that sprite.
+  So the chain stays joined at any speed, distance and direction. Each segment uses
   the approaching (Mid) or moving-away (Back) sprites by its own direction.
   The body is solid and absorbs shots (they are stopped, it is unharmed).
 - Before frame 0 a **looping** path wraps around, so the body follows where
