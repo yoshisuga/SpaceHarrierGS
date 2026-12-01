@@ -10,6 +10,47 @@ levels/level1.json  --levelc.py-->  build/L1.LVL  --build.sh-->  /s/LEVELS/L1.LV
                                        LoadAssets -> $438000 -> InitLevel / RunLevel
 ```
 
+## At a glance
+
+There is no visual level editor yet: you edit the JSON and check it with
+the test tools. (The old `tools/level_editor.py`, `wave_editor.py` and
+`path_editor.py` predate this format and don't read or write it.)
+
+**Level events** (trigger on distance travelled; paused while the player
+is dead):
+
+| Event | Does |
+|---|---|
+| `place` | Put a tree, rock or bush at an exact x / altitude (optionally indestructible) |
+| `ambient` | Random scenery: weighted type mix, density, spread, altitude range per type |
+| `speed` | Forward speed (1-48; 16 = normal) |
+| `theme` | Colour theme (0-4) |
+| `wave` | Enemies on a path: a line (`count`, `interval`, `dx`, `mirror`, `alternate`) or a `formation` (per-member x/altitude offset, delay, mirror) |
+| `loop` / `end` | Restart from distance 0 / stop events |
+
+**Enemy paths** (timed in frames): `keys` (x, altitude, depth; smoothly
+interpolated), `fire` (aimed bullet on those frames), `open` (trident opens
+up at any depth and can't collide), `shield` (immune to shots; `"closed"` =
+whenever not open), `repeat` (play N times), `loop` (jump back instead of
+ending). Enemy types: `ship`, `robot`, `trident`.
+
+**The engine handles**: free-slot allocation (level data never names a
+slot), up to 8 scenery objects, 8 enemies and 8 enemy bullets at once,
+collisions by real sprite overlap (player hits and shots).
+
+**Workflow**:
+
+```bash
+# edit levels/level1.json (the level on the game disk), then:
+./build.sh                                     # compile level + game, update SpaceHarrier.2mg
+tools/leveltest.sh levels/test_formation.json  # run any level in MAME, checked; leaves it on test/test.hdv
+tools/runtests.sh                              # run every levels/test_*.json
+```
+
+**Not supported yet**: bosses in this format (the dragon is still demo
+code), enemies that react to the player mid-path, conditions ("wait until
+this wave is destroyed"), several levels per game, a visual editor.
+
 ## Distance, not frames
 
 Events trigger on **distance travelled**, not on frame count. That keeps a
@@ -55,7 +96,8 @@ For example, rocks only have 8 sizes, so they appear at depth 7.
 ## Horizontal position and altitude
 
 - `x` is the object's **centre**, as a signed offset in world units from
-  the camera centre at spawn time (sprites are drawn centred on it). Objects then move with the camera, so the player dodges by moving
+  the camera centre at spawn time (sprites are drawn centred on it).
+  Objects then move with the camera, so the player dodges by moving
   the Harrier, not by panning. At depth 0 one world unit is about 3.5 screen
   pixels. Practical range is about -128..127; the ambient spread default is 64.
 - `alt` is 0-255. 0 is on the ground. The screen lift is `alt * scale / 32`.
@@ -142,10 +184,34 @@ wave's `x`), `alt` offset (-128..127, added to the path altitude, clamped
 to 0-255), `delay` (frames after the first; default 0, so all appear
 together) and `mirror`. Compiled as a FORMATION event.
 
+Example (`levels/test_formation.json`): a triangle of tridents appears in
+the distance, advances and hovers open at depth 2 (shootable only while
+open), fires, retreats, and does it twice:
+
 ```json
-{ "dist": 3, "op": "wave", "type": "trident", "path": "advance_retreat",
-  "formation": [ { "x": 0, "alt": 25 }, { "x": -14 }, { "x": 14 } ] }
+"paths": {
+  "advance_retreat": {
+    "keys": [ { "t": 0,  "x": 0, "alt": 40, "depth": 10 },
+              { "t": 12, "x": 0, "alt": 40, "depth": 2 },
+              { "t": 24, "x": 0, "alt": 40, "depth": 2 },
+              { "t": 36, "x": 0, "alt": 40, "depth": 10 } ],
+    "open": [[12, 24]],
+    "shield": "closed",
+    "fire": [17],
+    "repeat": 2
+  }
+},
+"events": [
+  { "dist": 3, "op": "wave", "type": "trident", "path": "advance_retreat",
+    "formation": [ { "x": 0,   "alt": 40 },
+                   { "x": -22, "alt": 0 },
+                   { "x": 22,  "alt": 0 } ] },
+  { "dist": 85, "op": "loop" }
+]
 ```
+
+Hover at depth 2 or more so its bullets have room to travel to the player;
+wing x up to about +/-28 keeps an open trident on screen at depth 2.
 
 **`wave`** spawns `count` enemies (1-8, as many as there are free enemy
 slots) of `type` on `path`. Member *i* starts `i * interval` frames after

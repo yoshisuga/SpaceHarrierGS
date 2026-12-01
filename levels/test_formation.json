@@ -21,7 +21,7 @@
   },
   "events": [
     { "dist": 3, "op": "wave", "type": "trident", "path": "advance_retreat",
-      "formation": [ { "x": 0,   "alt": 25 },
+      "formation": [ { "x": 0,   "alt": 40 },
                      { "x": -22, "alt": 0 },
                      { "x": 22, "alt": 0 } ] },
     { "dist": 85, "op": "loop" }
