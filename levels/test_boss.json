@@ -1,28 +1,142 @@
 {
-  "name": "Boss test: dragon sweeps in, hovers, sweeps away; shot down",
+  "name": "Boss test: dragon sweeps in, weaves, lunges to depth 0, retreats; shot down",
   "theme": 0,
   "speed": 16,
-  "probe_steps": [1, 10, 18, 26, 34, 44, 52, 60],
+  "probe_steps": [
+    1,
+    10,
+    20,
+    30,
+    40,
+    50,
+    58,
+    66,
+    74,
+    82,
+    92
+  ],
   "probe_trace": true,
-  "probe_frames": 120,
+  "probe_frames": 130,
   "probe_invincible": true,
-  "probe_harrier": [ { "step": 0, "col": 36, "row": 59 } ],
-  "probe_fire": [46, 50, 54, 58, 62, 66, 70],
+  "probe_harrier": [
+    {
+      "step": 0,
+      "col": 36,
+      "row": 59
+    }
+  ],
+  "probe_fire": [
+    30,
+    33,
+    36,
+    39,
+    42,
+    45,
+    48,
+    51,
+    54,
+    57,
+    60,
+    63,
+    66,
+    69,
+    72,
+    75,
+    78,
+    81,
+    84,
+    87,
+    90,
+    93,
+    96,
+    99,
+    102,
+    105,
+    108,
+    111
+  ],
   "check_boss": true,
   "expect_boss_killed": true,
   "paths": {
     "dragon_test": {
-      "keys": [ { "t": 0,  "x": 60,  "alt": 110, "depth": 12 },
-                { "t": 20, "x": -50, "alt": 80,  "depth": 7 },
-                { "t": 40, "x": -6,  "alt": 65,  "depth": 3 },
-                { "t": 75, "x": -6,  "alt": 65,  "depth": 3 },
-                { "t": 95, "x": 60,  "alt": 110, "depth": 12 } ],
+      "keys": [
+        {
+          "t": 0,
+          "x": 60,
+          "alt": 110,
+          "depth": 12
+        },
+        {
+          "t": 20,
+          "x": -50,
+          "alt": 80,
+          "depth": 7
+        },
+        {
+          "t": 36,
+          "x": -20,
+          "alt": 60,
+          "depth": 3
+        },
+        {
+          "t": 48,
+          "x": 20,
+          "alt": 50,
+          "depth": 1
+        },
+        {
+          "t": 58,
+          "x": 0,
+          "alt": 45,
+          "depth": 0
+        },
+        {
+          "t": 68,
+          "x": -25,
+          "alt": 55,
+          "depth": 1
+        },
+        {
+          "t": 80,
+          "x": 20,
+          "alt": 65,
+          "depth": 2
+        },
+        {
+          "t": 92,
+          "x": -10,
+          "alt": 60,
+          "depth": 1
+        },
+        {
+          "t": 102,
+          "x": 0,
+          "alt": 70,
+          "depth": 3
+        },
+        {
+          "t": 120,
+          "x": 60,
+          "alt": 110,
+          "depth": 12
+        }
+      ],
       "loop": 0
     }
   },
   "events": [
-    { "dist": 3, "op": "boss", "type": "dragon", "path": "dragon_test",
-      "segments": 5, "health": 4, "x": 0 },
-    { "dist": 400, "op": "end" }
+    {
+      "dist": 3,
+      "op": "boss",
+      "type": "dragon",
+      "path": "dragon_test",
+      "segments": 5,
+      "health": 4,
+      "x": 0
+    },
+    {
+      "dist": 400,
+      "op": "end"
+    }
   ]
 }

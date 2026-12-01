@@ -231,6 +231,26 @@ def width_at(table, pt):
     return table[d]
 
 
+def sprite_box(pt, sizes):
+    """Engine's on-screen box of a sprite at pt (pixels, rows * ASPECT):
+    centred on x, standing on its ground point."""
+    px, py = screen_pos(pt)
+    d = min(quantize(pt)[2] >> 4, len(sizes) - 1)
+    w, h = sizes[d]
+    return px - w / 2, py - h * ASPECT, px + w / 2, py
+
+
+def box_overlap(a, b):
+    """How much two boxes overlap, as a fraction of the smaller one, in
+    the worse of the two directions (negative = apart)."""
+    ox = (min(a[2], b[2]) - max(a[0], b[0])) / min(a[2] - a[0], b[2] - b[0])
+    oy = (min(a[3], b[3]) - max(a[1], b[1])) / min(a[3] - a[1], b[3] - b[1])
+    return min(ox, oy)
+
+
+MIN_BOX_OVERLAP = 0.3   # a segment must cover this much of its neighbour
+
+
 def compile_boss_body(name, p, segs, overlap):
     """Body table: for every head path frame, where each segment goes so
     the chain looks contiguous: each segment sits back along the head's
@@ -241,16 +261,25 @@ def compile_boss_body(name, p, segs, overlap):
     for f in range(last + 1):
         prev = at(f)
         prev_w = width_at(HEAD_W, prev)
+        prev_box = sprite_box(prev, HEAD_SZ)
         t = float(f)
         for k in range(segs):
             # measure between ground points (where each sprite stands): a
             # head is much taller than a body segment, so its centre sits
             # higher even at the same spot and would fake a distance
+            # ...and stop early if the boxes would come apart (a head-on
+            # dive barely moves the ground points on screen, but the
+            # sprites shrink away from each other)
             ppx, ppy = screen_pos(prev)
             while True:
                 t -= 0.05
                 cur = at(t)
                 cw = width_at(BODY_W, cur)
+                if box_overlap(prev_box, sprite_box(cur, BODY_SZ)) < MIN_BOX_OVERLAP:
+                    t += 0.05
+                    cur = at(t)
+                    cw = width_at(BODY_W, cur)
+                    break
                 cpx, cpy = screen_pos(cur)
                 if (cpx - ppx) ** 2 + (cpy - ppy) ** 2 >= (overlap * (prev_w + cw) / 2) ** 2:
                     break
@@ -262,6 +291,7 @@ def compile_boss_body(name, p, segs, overlap):
             x, alt, z = quantize(cur)
             out += struct.pack("<bBBB", x, alt, z, away)
             prev, prev_w = cur, cw
+            prev_box = sprite_box(cur, BODY_SZ)
     return bytes(out)
 
 
