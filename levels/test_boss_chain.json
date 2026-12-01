@@ -58,9 +58,9 @@
           "figure8": {
             "period": 110,
             "width": 20,
-            "near": 0,
+            "near": 2,
             "far": 10,
-            "alt_near": 45,
+            "alt_near": 50,
             "alt_far": 95
           }
         }
@@ -68,12 +68,7 @@
       "loop": 16,
       "bursts": [
         {
-          "t": 32,
-          "count": 4,
-          "every": 3
-        },
-        {
-          "t": 52,
+          "t": 38,
           "count": 4,
           "every": 3
         }

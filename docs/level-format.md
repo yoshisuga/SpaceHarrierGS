@@ -357,7 +357,7 @@ hitbox.
 Tests: `levels/test_boss_chain.json` (the screenshots must show the dragon
 as ONE connected piece along its whole route; `tools/check_boss.py` counts
 connected blobs of drawn pixels) and `levels/test_boss.json` (shot down
-after `health` hits). Both fly a figure 8 with two bursts per approach and
+after `health` hits). Both fly a figure 8 (closest depth 2) with one burst per approach and
 a damage palette; the checker also verifies the palette slots (in a
 ground and a sky palette) against the hits taken every frame, that they're
 restored after, and (`"expect_deflect": true`) that shots glance off the
