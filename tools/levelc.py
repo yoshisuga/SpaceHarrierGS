@@ -226,6 +226,13 @@ def compile_path(name, p):
     keys = path_keys(name, p)
     span = (round(keys[-1]["t"]) + 1) // p.get("repeat", 1)
     fire = set(p.get("fire", []))
+    # "bursts": [{"t", "count", "every"}] = a flurry: count shots, one
+    # every `every` frames from t (adds to "fire")
+    for b in p.get("bursts", []):
+        n, every = b.get("count", 4), b.get("every", 3)
+        if not 1 <= n <= 8 or every < 1:
+            raise LevelError(f"path {name}: a burst needs count 1-8 and every >= 1")
+        fire.update(b["t"] + i * every for i in range(n))
     # "open": [[from, to], ...] frame ranges (inclusive) in which an animated
     # enemy plays its open animation at any depth (flag bit 1)
     opened = set()
@@ -425,6 +432,50 @@ def compile_boss_body(name, p, segs, overlap):
     return bytes(out)
 
 
+BOSS_PAL_RESERVED = {0x0, 0x1, 0x4, 0xE}   # transparent/black, sidebar, checker
+
+
+def parse_colour(c, where):
+    """IIgs colour: "RGB" hex digits 0-F each (optionally with a leading #)."""
+    c = str(c).lstrip("#")
+    if len(c) != 3 or any(ch not in "0123456789abcdefABCDEF" for ch in c):
+        raise LevelError(f"{where}: colour '{c}' must be 3 hex digits RGB, e.g. \"F80\"")
+    return int(c, 16)
+
+
+def compile_boss_palette(ev, idx):
+    """Boss palette table: colour sets shown while the boss is alive (the
+    game's 16 colours are shared, so the listed slots change everywhere on
+    screen; the originals come back when the boss dies or leaves).
+    count, every (frames per set), n, pad, n x slot*2 (words), then
+    count x n colours (words)."""
+    where = f"event {idx} (boss palette)"
+    sets = ev["palette"]
+    if isinstance(sets, dict):
+        sets = [sets]
+    if not 1 <= len(sets) <= 16:
+        raise LevelError(f"{where}: 1-16 colour sets")
+    slots = sorted(int(k, 16) for k in sets[0])
+    if not slots:
+        raise LevelError(f"{where}: no colours")
+    for s_ in slots:
+        if s_ in BOSS_PAL_RESERVED or not 0 <= s_ <= 15:
+            raise LevelError(f"{where}: colour slot {s_:X} can't change (0, 1, 4 and E are "
+                             "transparent, sidebar and checkerboard)")
+    for k, st in enumerate(sets):
+        if sorted(int(c, 16) for c in st) != slots:
+            raise LevelError(f"{where}: colour set {k} must list the same slots as set 0")
+    every = ev.get("palette_every", 8)
+    if not 1 <= every <= 255:
+        raise LevelError(f"{where}: palette_every must be 1-255 frames")
+    out = bytearray(struct.pack("<BBBB", len(sets), every, len(slots), 0))
+    out += b"".join(struct.pack("<H", s_ * 2) for s_ in slots)
+    for st in sets:
+        byslot = {int(k, 16): v for k, v in st.items()}
+        out += b"".join(struct.pack("<H", parse_colour(byslot[s_], where)) for s_ in slots)
+    return bytes(out)
+
+
 def encode_event(ev, idx):
     where = f"event {idx} (dist {ev.get('dist')}, op {ev.get('op')})"
     op = ev.get("op")
@@ -519,8 +570,8 @@ def encode_event(ev, idx):
         if not 1 <= health <= 255:
             raise LevelError(f"{where}: health must be 1-255")
         x = ev.get("x", 0)
-        return OP_BOSS, struct.pack("<BBBBhH", BOSSES[btype], PATH_INDEX[ev["path"]],
-                                    segs, health, x, ev["_body_off"])
+        return OP_BOSS, struct.pack("<BBBBhHH", BOSSES[btype], PATH_INDEX[ev["path"]],
+                                    segs, health, x, ev["_body_off"], ev.get("_pal_off", 0))
     raise LevelError(f"{where}: unknown op '{op}'")
 
 
@@ -560,6 +611,9 @@ def compile_level(src):
             ev["_body_off"] = bbase + len(bdata)
             bdata += compile_boss_body(name, paths[name], ev.get("segments", 5),
                                        ev.get("overlap", 0.4))
+            if "palette" in ev:
+                ev["_pal_off"] = bbase + len(bdata)
+                bdata += compile_boss_palette(ev, i)
     body = bytearray()
     for i in order:
         ev = events[i]

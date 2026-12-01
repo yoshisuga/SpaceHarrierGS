@@ -70,9 +70,9 @@
           "depth": 12
         },
         {
-          "t": 24,
+          "t": 16,
           "figure8": {
-            "period": 160,
+            "period": 110,
             "width": 20,
             "near": 0,
             "far": 10,
@@ -81,7 +81,19 @@
           }
         }
       ],
-      "loop": 24
+      "loop": 16,
+      "bursts": [
+        {
+          "t": 32,
+          "count": 4,
+          "every": 3
+        },
+        {
+          "t": 52,
+          "count": 4,
+          "every": 3
+        }
+      ]
     }
   },
   "events": [
@@ -92,7 +104,18 @@
       "path": "dragon_test",
       "segments": 5,
       "health": 4,
-      "x": 0
+      "x": 0,
+      "palette": [
+        {
+          "C": "F60",
+          "D": "A20"
+        },
+        {
+          "C": "FA0",
+          "D": "C40"
+        }
+      ],
+      "palette_every": 4
     },
     {
       "dist": 400,

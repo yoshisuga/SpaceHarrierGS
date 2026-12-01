@@ -3305,7 +3305,143 @@ LevelBoss
             stx    BossHeadSlot
             lda    #1
             sta    BossActive
+            ; Boss palette (0 = none): save the slots' colours, show set 0
+            ldx    _wvEvt
+            ldal   LEVEL_BASE+12,x
+            sta    BossPal
+            beq    :lbRts
+            tax
+            ldal   LEVEL_BASE,x     ; colour sets
+            and    #$00FF
+            sta    BossPalCount
+            ldal   LEVEL_BASE+1,x   ; frames per set
+            and    #$00FF
+            sta    BossPalEvery
+            ldal   LEVEL_BASE+2,x   ; slots
+            and    #$00FF
+            asl
+            sta    BossPalN2        ; slots * 2
+            ldy    #0
+:lbSave     tya
+            clc
+            adc    BossPal
+            tax
+            ldal   LEVEL_BASE+4,x   ; slot * 2
+            tax
+            ldal   SHR_PALETTES,x   ; palette 0's colour (the original)
+            sta    BossPalSave,y
+            iny
+            iny
+            cpy    BossPalN2
+            bcc    :lbSave
+            stz    BossPalPhase
+            lda    BossPalEvery
+            dec
+            sta    BossPalTimer
+            jsr    BossPalApply
 :lbRts      rts
+
+; BossPalApply — write colour set BossPalPhase into the boss palette's
+; slots, in all 16 palettes (sky bands and ground alike)
+BossPalApply
+            rep    #$30
+            lda    BossPal
+            clc
+            adc    #4
+            adc    BossPalN2        ; first colour set
+            ldx    BossPalPhase
+            beq    :bpaGo
+:bpaMul     clc
+            adc    BossPalN2
+            dex
+            bne    :bpaMul
+:bpaGo      sta    _bpCols
+            ldy    #0
+:bpaLoop    tya
+            clc
+            adc    _bpCols
+            tax
+            ldal   LEVEL_BASE,x     ; colour
+            sta    _bpColour
+            tya
+            clc
+            adc    BossPal
+            tax
+            ldal   LEVEL_BASE+4,x   ; slot * 2
+            tax
+            lda    _bpColour
+            jsr    BossPalStore
+            iny
+            iny
+            cpy    BossPalN2
+            bcc    :bpaLoop
+            rts
+
+; BossPalRestore — put back the colours the boss palette replaced
+BossPalRestore
+            rep    #$30
+            lda    BossPal
+            beq    :bprRts
+            ldy    #0
+:bprLoop    tya
+            clc
+            adc    BossPal
+            tax
+            ldal   LEVEL_BASE+4,x   ; slot * 2
+            tax
+            lda    BossPalSave,y
+            jsr    BossPalStore
+            iny
+            iny
+            cpy    BossPalN2
+            bcc    :bprLoop
+            stz    BossPal
+:bprRts     rts
+
+; BossPalTick — once per frame while the boss is up: next colour set
+; every BossPalEvery frames
+BossPalTick
+            lda    BossPal
+            beq    :bptRts
+            lda    BossPalCount
+            cmp    #2
+            bcc    :bptRts          ; one set: nothing to cycle
+            dec    BossPalTimer
+            bpl    :bptRts
+            lda    BossPalEvery
+            dec
+            sta    BossPalTimer
+            lda    BossPalPhase
+            inc
+            cmp    BossPalCount
+            bcc    :bptSet
+            lda    #0
+:bptSet     sta    BossPalPhase
+            jsr    BossPalApply
+:bptRts     rts
+
+; BossPalStore — A = colour, X = slot*2: store it in all 16 palettes
+BossPalStore
+            stal   SHR_PALETTES+$000,x
+            stal   SHR_PALETTES+$020,x
+            stal   SHR_PALETTES+$040,x
+            stal   SHR_PALETTES+$060,x
+            stal   SHR_PALETTES+$080,x
+            stal   SHR_PALETTES+$0A0,x
+            stal   SHR_PALETTES+$0C0,x
+            stal   SHR_PALETTES+$0E0,x
+            stal   SHR_PALETTES+$100,x
+            stal   SHR_PALETTES+$120,x
+            stal   SHR_PALETTES+$140,x
+            stal   SHR_PALETTES+$160,x
+            stal   SHR_PALETTES+$180,x
+            stal   SHR_PALETTES+$1A0,x
+            stal   SHR_PALETTES+$1C0,x
+            stal   SHR_PALETTES+$1E0,x
+            rts
+
+_bpCols     ds     2
+_bpColour   ds     2
 
 ; BossUpdate — once per frame after the enemy loop: put each body segment
 ; where the body table says for the head's current path frame.
@@ -3313,6 +3449,7 @@ BossUpdate
             rep    #$30
             lda    BossActive
             BEQL   :buRts
+            jsr    BossPalTick
             ldx    BossHeadSlot
             lda    ObjArray+S_Nature,x
             and    #$00FF
@@ -3412,6 +3549,7 @@ BossLeave
             sta    ObjArray+S_Profondeur,x
             dec    _buLeft
             bne    :blLoop
+            jsr    BossPalRestore
             stz    BossActive
             rts
 
@@ -3429,6 +3567,7 @@ BossHit
 
 ; BossKill — explode the head and every body segment
 BossKill
+            jsr    BossPalRestore   ; (the explosion in normal colours)
             stz    BossActive
             lda    BossHeadSlot
             sta    _buSlot
@@ -3652,6 +3791,7 @@ ClearEnemyState
             inx
             cpx    #NUM_ENEMY_SLOTS*2
             bcc    :cesPath
+            jsr    BossPalRestore
             stz    BossActive
             lda    #$FFFF
             ldx    #ENEMY_START*OBJ_SIZE
@@ -6440,6 +6580,13 @@ BossHeadSlot ds    2                    ; ObjArray offset of the head
 BossSegs    ds     2                    ; body segments (in the slots after the head)
 BossBody    ds     2                    ; offset of the body table in the level file
 BossXOfs    ds     2                    ; boss x offset (added to body x too)
+BossPal     ds     2                    ; offset of the boss palette table (0 = none)
+BossPalCount ds    2                    ; colour sets
+BossPalEvery ds    2                    ; frames per set
+BossPalN2   ds     2                    ; slots * 2
+BossPalPhase ds    2                    ; set shown
+BossPalTimer ds    2                    ; frames until the next set
+BossPalSave ds     32                   ; the slots' original colours
 
 ; Enemy bullet velocity arrays (4 slots, word each)
 NUM_EBULLET_SLOTS equ 8

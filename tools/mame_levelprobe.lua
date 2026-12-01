@@ -91,6 +91,13 @@ local function extra()
   end
   -- Palette 0 checker colours ($4 and $E): bank $E1 RAM, not I/O
   t[#t + 1] = string.format('"pal0":[%d,%d]', sp:read_u16(0xE19E08), sp:read_u16(0xE19E1C))
+  -- Whole palettes 0 (ground) and 10 (sky band), for boss palettes
+  local function pal(n)
+    local c = {}
+    for i = 0, 15 do c[#c + 1] = tostring(sp:read_u16(0xE19E00 + n * 32 + i * 2)) end
+    return "[" .. table.concat(c, ",") .. "]"
+  end
+  t[#t + 1] = '"palette0":' .. pal(0) .. ',"palette10":' .. pal(10)
   return table.concat(t, ",") .. ","
 end
 

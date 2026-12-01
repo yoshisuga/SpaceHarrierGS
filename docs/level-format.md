@@ -26,12 +26,13 @@ is dead):
 | `speed` | Forward speed (1-48; 16 = normal) |
 | `theme` | Colour theme (0-4) |
 | `wave` | Enemies on a path: a line (`count`, `interval`, `dx`, `mirror`, `alternate`) or a `formation` (per-member x/altitude offset, delay, mirror) |
-| `boss` | A dragon: head on a path, a contiguous body of up to 7 segments, `health` hits (see Bosses) |
+| `boss` | A dragon: head on a path, a contiguous body of up to 7 segments, `health` hits, optional colours (see Bosses) |
 | `loop` / `end` | Restart from distance 0 / stop events |
 
 **Enemy paths** (timed in frames): `keys` (x, altitude, depth; straight
 lines between keys, or curves with `smooth`; a key can be a whole
-`figure8`), `fire` (aimed bullet on those frames), `open` (trident opens
+`figure8`), `fire` (aimed bullet on those frames) and `bursts` (a flurry
+of them), `open` (trident opens
 up at any depth and can't collide), `shield` (immune to shots; `"closed"` =
 whenever not open), `repeat` (play N times), `loop` (jump back instead of
 ending). Enemy types: `ship`, `robot`, `trident`.
@@ -168,6 +169,10 @@ defined once at the top level of the JSON and used by `wave` events.
   aimed at the Harrier (the enemy-bullet system: the player shot spun and
   scaled by `tools/make_ebullet.py`, spinning at depths 0-5; at most 8 in
   flight).
+- **`bursts`** adds a flurry to `fire`: `[{ "t": 32, "count": 4, "every": 3 }]`
+  fires `count` (1-8) shots, one every `every` frames from frame `t`.
+  On a figure 8 the approach (far tip to near tip) is the first half of
+  each lap, so two bursts in that half fire twice on the way in.
 - **`open`** lists frame ranges `[from, to]` (inclusive) in which an
   animated enemy (the trident) plays its open animation at whatever depth
   it is at, and cannot collide with the player: it is hovering in front.
@@ -295,17 +300,47 @@ hitbox.
   the dragon was on its previous lap; a **non-looping** path extends
   backward along its first leg, so the dragon arrives already stretched
   out. If the head's path ends (no `loop`), the whole dragon leaves.
+- **Colours** (optional): `"palette"` recolours some of the game's 16
+  colour slots while the boss is alive, either one set or a list that
+  cycles every `palette_every` frames (default 8):
+
+  ```json
+  "palette": [ { "C": "F60", "D": "A20" }, { "C": "FA0", "D": "C40" } ],
+  "palette_every": 4
+  ```
+
+  Keys are colour slots (hex digit), values IIgs colours as 3 hex digits
+  R G B (0-F each). Every set must list the same slots. The original
+  colours come back when the boss is destroyed or leaves.
+  The game has ONE 16-colour palette, shared by everything, so a slot
+  changes everywhere on screen, not just on the dragon:
+
+  | Slot | Normal | Dragon | Also used by |
+  |---|---|---|---|
+  | C | $0D4 green | body/head green | trees, bushes |
+  | D | $062 dark green | body/head dark green | trees, bushes |
+  | 5 | $092 green | some green | trees, bushes, the Harrier's shadow |
+  | 8, 9, A | orange, yellow, red | belly | the Harrier, explosions, shots |
+  | F | white | eyes, horns | the Harrier, shots |
+
+  C and D recolour the dragon and only the green scenery, so they're the
+  safe ones (keep trees out of the boss fight, or accept them recoloured).
+  0, 1, 4 and E can't be changed (transparent, sidebar, checkerboard).
 - One boss at a time; it needs `segments + 1` consecutive free enemy slots.
   The head takes the lowest slot (shots test it first).
-- Binary: BOSS event (opcode 8, 12 bytes): type, path index, segments,
-  health, x (word), body table offset (word). Body table: segments (byte),
-  frames (word), then per head path frame, per segment: x (signed), alt, z,
-  flags (bit 0 = moving away).
+- Binary: BOSS event (opcode 8, 14 bytes): type, path index, segments,
+  health, x (word), body table offset (word), palette table offset (word,
+  0 = none). Body table: segments (byte), frames (word), then per head
+  path frame, per segment: x (signed), alt, z, flags (bit 0 = moving
+  away). Palette table: sets, frames per set, slots n, pad, n x slot*2
+  (words), then per set n colours (words).
 
 Tests: `levels/test_boss_chain.json` (the screenshots must show the dragon
 as ONE connected piece along its whole route; `tools/check_boss.py` counts
 connected blobs of drawn pixels) and `levels/test_boss.json` (shot down
-after `health` hits).
+after `health` hits). Both fly a figure 8 with two bursts per approach and
+a cycling palette; the checker also verifies the palette slots in a
+ground and a sky palette every frame, and that they're restored after.
 
 ## Collisions
 

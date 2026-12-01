@@ -131,6 +131,38 @@ def visual_contiguity(log, snapdir, boss):
     return fails
 
 
+def check_palette(frames, spec):
+    """With a boss "palette": while the boss is alive its slots show one of
+    the colour sets (in a ground and a sky palette, the same set in both),
+    cycling through all of them; once it has gone they're back to the
+    colours from before it appeared."""
+    ev = next(e for e in spec["events"] if e.get("op") == "boss")
+    if "palette" not in ev or "palette0" not in frames[0]:
+        return []
+    sets = ev["palette"] if isinstance(ev["palette"], list) else [ev["palette"]]
+    want = [{int(k, 16): int(v.lstrip("#"), 16) for k, v in st.items()} for st in sets]
+    slots = sorted(want[0])
+    before = [frames[0]["palette0"][i] for i in slots]
+    fails, seen, alive_seen = [], set(), False
+    for f in frames:
+        g = [f["palette0"][i] for i in slots]
+        sky = [f["palette10"][i] for i in slots]
+        if f["BossActive"]:
+            alive_seen = True
+            match = [k for k, st in enumerate(want) if g == [st[i] for i in slots]]
+            if not match or g != sky:
+                fails.append(f"  frame {f['n']}: boss palette slots {g} (sky {sky}), want one of "
+                             f"{[[st[i] for i in slots] for st in want]}")
+            seen.update(match)
+        elif alive_seen and g != before:
+            fails.append(f"  frame {f['n']}: boss gone but slots {g}, were {before}")
+    print(f"palette: slots {[f'{i:X}' for i in slots]} showed sets {sorted(seen)} of {len(want)}; "
+          f"original {before}")
+    if alive_seen and len(seen) != len(want):
+        fails.append(f"  palette: only sets {sorted(seen)} of {len(want)} were shown")
+    return fails[:10]
+
+
 def main():
     lvl, log, spec_path = sys.argv[1:4]
     spec = json.load(open(spec_path))
@@ -205,6 +237,7 @@ def main():
           f"(negative = overlapping)")
     print(f"health trace: {sorted({f['BossHealth'] for f in frames}, reverse=True)}; "
           f"exploded at frame {killed_at}")
+    fails += check_palette(frames, spec)
     if len(sys.argv) > 4:
         fails += visual_contiguity(log, sys.argv[4], boss)
     if spec.get("expect_boss_killed") and killed_at is None:
