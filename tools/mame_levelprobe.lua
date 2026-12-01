@@ -86,7 +86,7 @@ local function w(name, o) return sp:read_u16(base + syms[name] + (o or 0)) end
 local function extra()
   local t = {}
   for _, n in ipairs({ "ScrollSpeed", "CurrentStage", "LevelFrac", "LevelEvt",
-                       "LevelEvtOn", "AmbDensity" }) do
+                       "LevelEvtOn", "AmbDensity", "BossHealth", "BossActive" }) do
     if syms[n] then t[#t + 1] = string.format('"%s":%d', n, w(n)) end
   end
   -- Palette 0 checker colours ($4 and $E): bank $E1 RAM, not I/O

@@ -17,7 +17,8 @@ VERSION = 1
 HEADER_SIZE = 16
 MAX_SIZE = 0x8000          # LEVEL_BASE $438000 .. $43FFFF
 
-OP_END, OP_SPEED, OP_AMBIENT, OP_PLACE, OP_THEME, OP_LOOP, OP_WAVE, OP_FORMATION = range(8)
+(OP_END, OP_SPEED, OP_AMBIENT, OP_PLACE, OP_THEME, OP_LOOP, OP_WAVE, OP_FORMATION,
+ OP_BOSS) = range(9)
 
 # Object types available to levels: name -> (nature code, depth sizes).
 # Keep in sync with ShapeInfo / ObjFlags in App.Main.s.
@@ -34,6 +35,38 @@ ENEMIES = {
     "trident": 0x85,    # 5 distance sizes (depth 0-4), animates at depth 0
 }
 MAX_WAVE = 8
+
+# Bosses: name -> head nature. The body uses the dragon body natures.
+BOSSES = {
+    "dragon": 0x87,
+}
+MAX_BOSS_SEGMENTS = 7      # head + body share the 8 enemy slots
+
+# Perspective and sprite sizes, for placing boss body segments on screen
+DECALAGE = [56, 44, 34, 28, 22, 18, 15, 12, 10, 8, 6, 5, 4, 3, 2, 1]
+HORIZON = 138
+ASPECT = 1.2               # SHR pixels are ~1.2x taller than wide
+
+
+def _frame_sizes(label, n, fallback):
+    """Sprite (width px, height rows) per depth, from a Tbl_* table in App.Main.s."""
+    import os
+    import re
+    try:
+        src = open(os.path.join(os.path.dirname(__file__), "..", "App.Main.s")).read()
+        block = src.split("\n" + label + "\n", 1)[1]
+        rows = re.findall(r"^\s+da\s+([$\w]+),\s*([$\w]+),\s*([$\w]+)", block, re.M)[:n]
+        conv = lambda v: int(v[1:], 16) if v.startswith("$") else int(v)
+        return [(conv(c) * 2, conv(h)) for _, h, c in rows]
+    except (OSError, IndexError):
+        return fallback
+
+
+HEAD_SZ = _frame_sizes("Tbl_Face", 16, [(64, 40)] * 16)
+BODY_SZ = _frame_sizes("Tbl_Mid", 15, [(48, 24)] * 15)
+BACK_SZ = _frame_sizes("Tbl_Back", 16, [(48, 24)] * 16)
+HEAD_W, HEAD_H = [w for w, _ in HEAD_SZ], [h for _, h in HEAD_SZ]
+BODY_W, BODY_H = [w for w, _ in BODY_SZ], [h for _, h in BODY_SZ]
 
 NUM_THEMES = 5
 SPEED_MIN, SPEED_MAX = 1, 48
@@ -63,6 +96,7 @@ def speed_val(v, where):
 
 
 PATH_INDEX = {}
+PATHS = {}                 # name -> source path dict (for boss bodies)
 
 
 def compile_path(name, p):
@@ -125,6 +159,110 @@ def compile_path(name, p):
     if loop is not None and not 0 <= loop <= last:
         raise LevelError(f"path {name}: loop frame outside 0..{last}")
     return struct.pack("<HH", last + 1, 0xFFFF if loop is None else loop) + out
+
+
+def path_trail(name, p):
+    """The head's route as a function of continuous time t (frames).
+
+    Same keys / repeat unrolling as compile_path. Before frame 0 a looping
+    path wraps around its loop; a non-looping one extends backward along
+    its first leg (so a boss arrives already stretched out)."""
+    keys = sorted(p.get("keys", []), key=lambda k: k["t"])
+    reps = p.get("repeat", 1)
+    if reps > 1:
+        span = keys[-1]["t"] + 1
+        keys = [dict(k, t=k["t"] + r * span) for r in range(reps) for k in keys]
+    last = keys[-1]["t"]
+    loop = p.get("loop")
+
+    def at(t):
+        if t < 0:
+            if loop is not None:
+                period = last + 1 - loop
+                t = loop + (t - loop) % period
+            elif len(keys) > 1 and keys[1]["t"] > 0:
+                a, b = keys[0], keys[1]
+                u = t / (b["t"] - a["t"])
+                return tuple(a.get(f, 0) + (b.get(f, 0) - a.get(f, 0)) * u
+                             for f in ("x", "alt", "depth"))
+            else:
+                t = 0
+        for a, b in zip(keys, keys[1:]):
+            if a["t"] <= t <= b["t"]:
+                u = 0 if b["t"] == a["t"] else (t - a["t"]) / (b["t"] - a["t"])
+                return tuple(a.get(f, 0) + (b.get(f, 0) - a.get(f, 0)) * u
+                             for f in ("x", "alt", "depth"))
+        k = keys[-1] if t > last else keys[0]
+        return (k.get("x", 0), k.get("alt", 0), k.get("depth", 0))
+    return at, last
+
+
+def _interp(table, d):
+    d = min(max(d, 0.0), len(table) - 1.0)
+    i = int(d)
+    if i >= len(table) - 1:
+        return table[-1]
+    return table[i] + (table[i + 1] - table[i]) * (d - i)
+
+
+def quantize(pt):
+    """What the engine stores: whole x and alt, z = depth*16 (0-255)."""
+    x, alt, depth = pt
+    return (max(-128, min(127, round(x))), max(0, min(255, round(alt))),
+            max(0, min(255, round(depth * 16))))
+
+
+def screen_pos(pt, height=0):
+    """On-screen ground point (pixels, rows * ASPECT) of pt, projected
+    exactly as Print_Shape does: whole-number depth (z >> 4), whole x and
+    alt, integer maths. `height` lifts it to a sprite's centre."""
+    x, alt, z = quantize(pt)
+    d = min(z >> 4, 15)
+    dec = DECALAGE[d]
+    proj = min(abs(x), 255) * dec // 16
+    px = (64 + (proj if x >= 0 else -proj)) * 2
+    py = (HORIZON + dec - ((alt * dec) >> 5) - height / 2) * ASPECT
+    return px, py
+
+
+def width_at(table, pt):
+    """Sprite width (px) the engine draws at pt's whole-number depth."""
+    d = min(quantize(pt)[2] >> 4, len(table) - 1)
+    return table[d]
+
+
+def compile_boss_body(name, p, segs, overlap):
+    """Body table: for every head path frame, where each segment goes so
+    the chain looks contiguous: each segment sits back along the head's
+    route at an on-screen distance of overlap * (average sprite width)
+    from the one in front of it."""
+    at, last = path_trail(name, p)
+    out = bytearray(struct.pack("<BH", segs, last + 1))
+    for f in range(last + 1):
+        prev = at(f)
+        prev_w = width_at(HEAD_W, prev)
+        t = float(f)
+        for k in range(segs):
+            # measure between ground points (where each sprite stands): a
+            # head is much taller than a body segment, so its centre sits
+            # higher even at the same spot and would fake a distance
+            ppx, ppy = screen_pos(prev)
+            while True:
+                t -= 0.05
+                cur = at(t)
+                cw = width_at(BODY_W, cur)
+                cpx, cpy = screen_pos(cur)
+                if (cpx - ppx) ** 2 + (cpy - ppy) ** 2 >= (overlap * (prev_w + cw) / 2) ** 2:
+                    break
+                if t < f - 400:
+                    break
+            # moving away (Back sprites) = its depth increases with time
+            ahead = at(t + 0.25)
+            away = 1 if ahead[2] > cur[2] else 0
+            x, alt, z = quantize(cur)
+            out += struct.pack("<bBBB", x, alt, z, away)
+            prev, prev_w = cur, cw
+    return bytes(out)
 
 
 def encode_event(ev, idx):
@@ -208,6 +346,21 @@ def encode_event(ev, idx):
             return OP_FORMATION, bytes(out)
         return OP_WAVE, struct.pack("<BBBBbBh", ENEMIES[etype], PATH_INDEX[path],
                                     count, interval, dx, flags, x)
+    if op == "boss":
+        btype = ev.get("type")
+        if btype not in BOSSES:
+            raise LevelError(f"{where}: unknown boss type '{btype}' (known: {', '.join(BOSSES)})")
+        if ev.get("path") not in PATH_INDEX:
+            raise LevelError(f"{where}: unknown path '{ev.get('path')}'")
+        segs = ev.get("segments", 5)
+        if not 1 <= segs <= MAX_BOSS_SEGMENTS:
+            raise LevelError(f"{where}: segments must be 1-{MAX_BOSS_SEGMENTS}")
+        health = ev.get("health", 10)
+        if not 1 <= health <= 255:
+            raise LevelError(f"{where}: health must be 1-255")
+        x = ev.get("x", 0)
+        return OP_BOSS, struct.pack("<BBBBhH", BOSSES[btype], PATH_INDEX[ev["path"]],
+                                    segs, health, x, ev["_body_off"])
     raise LevelError(f"{where}: unknown op '{op}'")
 
 
@@ -216,11 +369,37 @@ def compile_level(src):
     if theme != 0xFF and not 0 <= theme < NUM_THEMES:
         raise LevelError(f"header: theme must be 0-{NUM_THEMES - 1}")
     speed = speed_val(src.get("speed", 16), "header")
-    events = src.get("events", [])
+    events = [dict(e) for e in src.get("events", [])]
+    paths = src.get("paths", {})
     PATH_INDEX.clear()
-    PATH_INDEX.update({name: i for i, name in enumerate(src.get("paths", {}))})
+    PATH_INDEX.update({name: i for i, name in enumerate(paths)})
     # Stable sort keeps authoring order for events at the same distance
     order = sorted(range(len(events)), key=lambda i: events[i].get("dist", 0))
+
+    # Layout: header, path table, paths, boss body tables, events
+    blobs = [compile_path(name, p) for name, p in paths.items()]
+    ptab, pdata = bytearray(), bytearray()
+    if blobs:
+        ptab_off = HEADER_SIZE
+        off = ptab_off + 2 + 2 * len(blobs)
+        ptab += struct.pack("<H", len(blobs))
+        for b in blobs:
+            ptab += struct.pack("<H", off)
+            pdata += b
+            off += len(b)
+    else:
+        ptab_off = 0
+    bdata = bytearray()
+    bbase = HEADER_SIZE + len(ptab) + len(pdata)
+    for i in order:
+        ev = events[i]
+        if ev.get("op") == "boss":
+            name = ev.get("path")
+            if name not in paths:
+                raise LevelError(f"event {i}: unknown path '{name}'")
+            ev["_body_off"] = bbase + len(bdata)
+            bdata += compile_boss_body(name, paths[name], ev.get("segments", 5),
+                                       ev.get("overlap", 0.4))
     body = bytearray()
     for i in order:
         ev = events[i]
@@ -228,29 +407,13 @@ def compile_level(src):
         if not 0 <= dist <= 0xFFFF:
             raise LevelError(f"event {i}: dist must be 0-65535")
         op, params = encode_event(ev, i)
-        length = 4 + len(params)
-        body += struct.pack("<HBB", dist, op, length) + params
+        body += struct.pack("<HBB", dist, op, 4 + len(params)) + params
     if not events or events[order[-1]].get("op") not in ("end", "loop"):
         last = events[order[-1]].get("dist", 0) if events else 0
         body += struct.pack("<HBB", last, OP_END, 4)
-    # Paths: table (count + offsets) then path data, before the events
-    blobs = [compile_path(name, p) for name, p in src.get("paths", {}).items()]
-    ptab = bytearray()
-    pdata = bytearray()
-    if blobs:
-        ptab_off = HEADER_SIZE
-        first_path = ptab_off + 2 + 2 * len(blobs)
-        ptab += struct.pack("<H", len(blobs))
-        off = first_path
-        for b in blobs:
-            ptab += struct.pack("<H", off)
-            pdata += b
-            off += len(b)
-    else:
-        ptab_off = 0
-    first_event = HEADER_SIZE + len(ptab) + len(pdata)
+    first_event = bbase + len(bdata)
     header = MAGIC + struct.pack("<BBHHH4x", VERSION, theme, speed, first_event, ptab_off)
-    data = header + ptab + pdata + body
+    data = header + ptab + pdata + bdata + body
     if len(data) > MAX_SIZE:
         raise LevelError(f"level is {len(data)} bytes, max {MAX_SIZE}")
     return bytes(data)
@@ -259,7 +422,7 @@ def compile_level(src):
 def dump(data):
     names = {OP_END: "END", OP_SPEED: "SPEED", OP_AMBIENT: "AMBIENT",
              OP_PLACE: "PLACE", OP_THEME: "THEME", OP_LOOP: "LOOP", OP_WAVE: "WAVE",
-             OP_FORMATION: "FORMATION"}
+             OP_FORMATION: "FORMATION", OP_BOSS: "BOSS"}
     ver, theme, speed, first, ptab = struct.unpack_from("<BBHHH", data, 4)
     print(f"header: v{ver} theme={theme} speed={speed} first=${first:04X} "
           f"paths=${ptab:04X} size={len(data)}")

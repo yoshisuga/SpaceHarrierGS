@@ -38,7 +38,8 @@ PROBE_SYMS=$(python3 tools/syms.py MAINSEG_Output.txt Decalage_Y Shape_Hauteur \
     ObjArray ObjZ LevelStep Ligne_Damier Coordonnee_X HarrierRow HarrierCol \
     PlayerDead Shape_Largeur _dsJSL _Nbr_Shape _Colonne_Shape _screenRow \
     _Exploreur _Profondeur _siFlags _plTmp FireFlag Invincible \
-    ScrollSpeed CurrentStage LevelFrac LevelEvt LevelEvtOn AmbDensity EnOpen)
+    ScrollSpeed CurrentStage LevelFrac LevelEvt LevelEvtOn AmbDensity EnOpen \
+    BossHealth BossActive)
 # Optional test-only Harrier moves: "probe_harrier": [{"step","col","row"}]
 PROBE_HARRIER=$(python3 -c 'import json,sys
 d=json.load(open(sys.argv[1]))
@@ -86,6 +87,12 @@ if grep -q '"check_waves": *true' "$LEVEL"; then
     echo
     echo "== Waves =="
     python3 tools/check_waves.py build/LT.LVL "$OUT/levelprobe.jsonl" "$LEVEL" || status=1
+fi
+if grep -q '"check_boss": *true' "$LEVEL"; then
+    echo
+    echo "== Boss =="
+    python3 tools/check_boss.py build/LT.LVL "$OUT/levelprobe.jsonl" "$LEVEL" \
+        "$OUT/snap/apple2gs" || status=1
 fi
 if grep -q '"check_ambient": *true' "$LEVEL"; then
     echo

@@ -1,0 +1,28 @@
+{
+  "name": "Boss test: dragon sweeps in, hovers, sweeps away; shot down",
+  "theme": 0,
+  "speed": 16,
+  "probe_steps": [1, 10, 18, 26, 34, 44, 52, 60],
+  "probe_trace": true,
+  "probe_frames": 120,
+  "probe_invincible": true,
+  "probe_harrier": [ { "step": 0, "col": 36, "row": 59 } ],
+  "probe_fire": [46, 50, 54, 58, 62, 66, 70],
+  "check_boss": true,
+  "expect_boss_killed": true,
+  "paths": {
+    "dragon_test": {
+      "keys": [ { "t": 0,  "x": 60,  "alt": 110, "depth": 12 },
+                { "t": 20, "x": -50, "alt": 80,  "depth": 7 },
+                { "t": 40, "x": -6,  "alt": 65,  "depth": 3 },
+                { "t": 75, "x": -6,  "alt": 65,  "depth": 3 },
+                { "t": 95, "x": 60,  "alt": 110, "depth": 12 } ],
+      "loop": 0
+    }
+  },
+  "events": [
+    { "dist": 3, "op": "boss", "type": "dragon", "path": "dragon_test",
+      "segments": 5, "health": 4, "x": 0 },
+    { "dist": 400, "op": "end" }
+  ]
+}

@@ -26,6 +26,7 @@ is dead):
 | `speed` | Forward speed (1-48; 16 = normal) |
 | `theme` | Colour theme (0-4) |
 | `wave` | Enemies on a path: a line (`count`, `interval`, `dx`, `mirror`, `alternate`) or a `formation` (per-member x/altitude offset, delay, mirror) |
+| `boss` | A dragon: head on a path, a contiguous body of up to 7 segments, `health` hits (see Bosses) |
 | `loop` / `end` | Restart from distance 0 / stop events |
 
 **Enemy paths** (timed in frames): `keys` (x, altitude, depth; smoothly
@@ -47,8 +48,7 @@ tools/leveltest.sh levels/test_formation.json  # run any level in MAME, checked;
 tools/runtests.sh                              # run every levels/test_*.json
 ```
 
-**Not supported yet**: bosses in this format (the dragon is still demo
-code), enemies that react to the player mid-path, conditions ("wait until
+**Not supported yet**: enemies that react to the player mid-path, conditions ("wait until
 this wave is destroyed"), several levels per game, a visual editor.
 
 ## Distance, not frames
@@ -231,6 +231,42 @@ and shootable.
 A shot enemy explodes and leaves its path. A path enemy hits the player by
 the same rule as scenery: Z below 16 and its sprite overlapping the Harrier
 hitbox.
+
+## Bosses
+
+```json
+{ "dist": 10, "op": "boss", "type": "dragon", "path": "my_boss_path",
+  "segments": 5, "health": 12, "x": 0, "overlap": 0.4 }
+```
+
+- The **head** is a path enemy: it follows `path` like a wave member, so
+  `fire`, `shield`, `open`, `repeat` and `loop` all work on it. Only the
+  head takes damage: `health` hits (1-255), then the head and every body
+  segment explode together.
+- The **body** (`segments`, 1-7) trails behind the head as one continuous
+  chain. Its positions are not simulated in the game: the compiler walks
+  back along the head's route and places each segment so its ground point
+  sits `overlap` x the average sprite width from the one in front
+  (default 0.4, smaller = tighter), using the engine's exact projection
+  (whole-number depth, integer maths) and the real dragon sprite sizes.
+  So the chain stays joined at any speed and distance. Each segment uses
+  the approaching (Mid) or moving-away (Back) sprites by its own direction.
+  The body is solid and absorbs shots (they are stopped, it is unharmed).
+- Before frame 0 a **looping** path wraps around, so the body follows where
+  the dragon was on its previous lap; a **non-looping** path extends
+  backward along its first leg, so the dragon arrives already stretched
+  out. If the head's path ends (no `loop`), the whole dragon leaves.
+- One boss at a time; it needs `segments + 1` consecutive free enemy slots.
+  The head takes the lowest slot (shots test it first).
+- Binary: BOSS event (opcode 8, 12 bytes): type, path index, segments,
+  health, x (word), body table offset (word). Body table: segments (byte),
+  frames (word), then per head path frame, per segment: x (signed), alt, z,
+  flags (bit 0 = moving away).
+
+Tests: `levels/test_boss_chain.json` (the screenshots must show the dragon
+as ONE connected piece along its whole route; `tools/check_boss.py` counts
+connected blobs of drawn pixels) and `levels/test_boss.json` (shot down
+after `health` hits).
 
 ## Collisions
 
