@@ -82,6 +82,19 @@ for old in PIC2/SHIP.SHP PIC2/TRIDENT.SHP PIC/ROBOT.SHP PIC/TIRANIM.SHP DRAGON/D
     $CADIUS DELETEFILE "$DISK" "/s/$old" 2>/dev/null || true
 done
 
+# Backdrops: backdrops/*.png (docs/backdrops.md) packed to /s/BACK/<NAME>.BD;
+# a level loads the ones it uses at level start
+echo "==> Packing backdrops..."
+rm -rf build/BACK && mkdir -p build/BACK
+$CADIUS CREATEFOLDER "$DISK" /s/BACK 2>/dev/null || true
+for f in backdrops/*.png; do
+    [ -e "$f" ] || continue
+    n=$(basename "$f" .png | tr '[:lower:]' '[:upper:]' | cut -c1-8).BD
+    python3 tools/backdrop.py pack "$f" "build/BACK/$n#060000" >/dev/null
+    $CADIUS DELETEFILE "$DISK" "/s/BACK/$n" 2>/dev/null || true
+    $CADIUS ADDFILE    "$DISK" /s/BACK "$(pwd)/build/BACK/$n#060000"
+done
+
 # Levels — compile JSON sources (docs/level-format.md) and add to /s/LEVELS.
 # The #060000 suffix tells cadius the ProDOS type (BIN $06).
 echo "==> Compiling levels..."

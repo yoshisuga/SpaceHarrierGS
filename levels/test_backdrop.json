@@ -1,0 +1,19 @@
+{
+  "name": "Backdrop test: mountains, then the city, the forest, back to the mountains, the city again",
+  "theme": 0,
+  "speed": 16,
+  "banner": false,
+  "probe_steps": [10, 40, 70, 100, 130],
+  "probe_frames": 140,
+  "probe_invincible": true,
+  "probe_harrier": [{ "step": 0, "col": 60, "row": 152,
+    "why": "low enough that the shot checker's Harrier window misses the band" }],
+  "check_backdrop": true,
+  "events": [
+    { "dist": 30,  "op": "backdrop", "name": "city" },
+    { "dist": 60,  "op": "backdrop", "name": "forest" },
+    { "dist": 90,  "op": "backdrop", "name": "mountains" },
+    { "dist": 120, "op": "backdrop", "name": "city" },
+    { "dist": 200, "op": "end" }
+  ]
+}

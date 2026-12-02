@@ -33,9 +33,10 @@ import sprites  # noqa: E402
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 
 (OP_END, OP_SPEED, OP_AMBIENT, OP_PLACE, OP_THEME, OP_LOOP, OP_WAVE, OP_FORMATION,
- OP_BOSS, OP_WAIT_BOSS) = range(10)
+ OP_BOSS, OP_WAIT_BOSS, OP_TEXT, OP_BACKDROP) = range(12)
 OP_NAMES = ["end", "speed", "ambient", "place", "theme", "loop", "wave", "formation",
-            "boss", "wait_boss"]
+            "boss", "wait_boss", "text", "backdrop"]
+MSG_MAX = 4
 
 FREE = 0xFFFF
 RESERVED = 0xFFFE
@@ -112,7 +113,17 @@ class Sim:
         if data[:4] != levelc.MAGIC:
             raise ValueError("not a compiled level")
         (_, self.theme, speed, self.first, self.ptab,
-         self.eset, self.sset) = struct.unpack_from("<BBHHHHH", data, 4)
+         self.eset, self.sset, self.bdset) = struct.unpack_from("<BBHHHHHH", data, 4)
+        # backdrop index -> name (0 = FTA's mountains)
+        self.backdrop_names = ["mountains"]
+        if self.bdset:
+            q = self.bdset + 1
+            for _ in range(data[self.bdset]):
+                ln = struct.unpack_from("<H", data, q)[0]
+                self.backdrop_names.append(
+                    data[q + 2:q + 2 + ln].decode().split("/")[-1][:-3].lower())
+                q += 2 + ln
+        self.backdrop = 0
         # scenery nature -> depth sizes (spawn depth = depths - 1), from
         # the level's scenery set (sprites/*.json)
         self.scenery_depths = {levelc.SSLOT_NATURES[i]: t["depths"]
@@ -127,6 +138,8 @@ class Sim:
         self.amb_density = self.amb_spread = 0
         self.amb = []                      # (type, cum, altmin, altmax)
         self.boss = None                   # dict while a boss is active
+        self.msgs = []                     # on-screen text: dicts, as LevelText
+        self.shown = []                    # text drawn this frame
         self.frame_no = 0
         self.fired = []                    # events fired this frame
 
@@ -159,6 +172,34 @@ class Sim:
             if self.en[i].path:
                 self.wave_enemy(i)
         self.boss_update()
+        self.update_text()
+
+    # ------------------------------------------------------------ text
+    def level_text(self, x):
+        row, col, colour = self.b(x + 4), self.b(x + 5), self.b(x + 6) & 15
+        frames = self.w(x + 8) or FREE
+        end = self.d.index(0, x + 10)
+        text = self.d[x + 10:end][:32].decode("ascii", "replace")
+        for i, m in enumerate(self.msgs):
+            if m["row"] == row:
+                break
+        else:
+            if len(self.msgs) >= MSG_MAX:
+                return                     # all in use: dropped
+            i = len(self.msgs)
+            self.msgs.append(None)
+        if not text:
+            del self.msgs[i]
+            return
+        self.msgs[i] = {"row": row, "col": col, "colour": colour, "timer": frames,
+                        "text": text}
+
+    def update_text(self):
+        self.shown = [{k: m[k] for k in ("row", "col", "colour", "text")} for m in self.msgs]
+        for m in self.msgs:
+            if m["timer"] != FREE:
+                m["timer"] -= 1
+        self.msgs = [m for m in self.msgs if m["timer"]]
 
     # ------------------------------------------------------------ RunLevel
     def run_level(self):
@@ -200,6 +241,11 @@ class Sim:
                 self.level_wave(x, op == OP_FORMATION)
             elif op == OP_BOSS:
                 self.level_boss(x)
+            elif op == OP_TEXT:
+                self.level_text(x)
+            elif op == OP_BACKDROP:
+                if self.b(x + 4) < len(self.backdrop_names):
+                    self.backdrop = self.b(x + 4)
             self.evt = x + ln
 
     def spawn_scenery(self, typ, x, alt):
@@ -385,7 +431,9 @@ def simulate(data, frames=None, max_frames=6000, tail=60):
         sim.tick()
         out.append({"n": sim.frame_no, "step": sim.step, "speed": sim.speed,
                     "theme": sim.theme, "events": [e for _, e in sim.fired],
-                    "boss": bool(sim.boss), "objs": sim.snapshot()})
+                    "boss": bool(sim.boss), "objs": sim.snapshot(),
+                    "text": sim.shown,
+                    "backdrop": sim.backdrop_names[sim.backdrop]})
         if frames is None and sim.done():
             empty += 1
             if empty > tail:

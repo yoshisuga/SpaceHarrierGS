@@ -18,11 +18,88 @@ import sprites  # noqa: E402  (enemy sprite registry: sprites/*.json)
 
 MAGIC = b"SHLV"
 VERSION = 1
-HEADER_SIZE = 16
+HEADER_SIZE = 18
 MAX_SIZE = 0x8000          # LEVEL_BASE $438000 .. $43FFFF
 
 (OP_END, OP_SPEED, OP_AMBIENT, OP_PLACE, OP_THEME, OP_LOOP, OP_WAVE, OP_FORMATION,
- OP_BOSS, OP_WAIT_BOSS) = range(10)
+ OP_BOSS, OP_WAIT_BOSS, OP_TEXT, OP_BACKDROP) = range(12)
+
+# Backdrops (docs/backdrops.md): "mountains" is FTA's, always loaded
+# (backdrop 0); a level loads up to 6 more from backdrops/<name>.png,
+# packed by build.sh to /s/BACK/<NAME>.BD
+BACKDROP_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "backdrops")
+BACKDROP_MAX = 6
+BACKDROPS = {}          # name -> index, set per level by compile_level
+
+
+def backdrop_file(name):
+    return name.upper()[:8] + ".BD"
+
+
+def backdrop_names(src, events):
+    """The level's own backdrops in order of first use (index 1..)."""
+    names = []
+    for e in events:
+        n = e.get("name") if e.get("op") == "backdrop" else None
+        if n is None or n == "mountains" or n in names:
+            continue
+        if not isinstance(n, str) or not n.replace("_", "").isalnum() or len(n) > 8:
+            raise LevelError(f"backdrop '{n}': up to 8 letters/digits")
+        if not os.path.exists(os.path.join(BACKDROP_DIR, n + ".png")):
+            raise LevelError(f"backdrop '{n}': no backdrops/{n}.png")
+        names.append(n)
+    if len(names) > BACKDROP_MAX:
+        raise LevelError(f"a level can use {BACKDROP_MAX} backdrops besides "
+                         f"the mountains ({len(names)} here)")
+    return names
+
+# Text events (docs/text.md): the play area is 128 bytes (256 pixels) wide,
+# a character is 4 bytes (8 pixels) wide and 8 rows high
+TEXT_CHARS = 32
+TEXT_ROWS = 200 - 8
+# Shown at distance 0 unless the level sets "banner": false or has its own
+# text at distance 0
+DEFAULT_BANNER = [
+    {"dist": 0, "op": "text", "text": "Welcome to the Fantasy Zone!", "row": 40,
+     "frames": 90},
+    {"dist": 0, "op": "text", "text": "Get ready!", "row": 52, "frames": 90},
+]
+
+
+def text_params(ev, where):
+    """TEXT event fields: row, byte column, colour, pad, frames, text, 0 (even length)."""
+    text = ev.get("text", "")
+    if not isinstance(text, str):
+        raise LevelError(f"{where}: text must be a string")
+    if len(text) > TEXT_CHARS:
+        raise LevelError(f"{where}: text is {len(text)} characters, max {TEXT_CHARS}")
+    for ch in text:
+        if not (32 <= ord(ch) <= 95 or "a" <= ch <= "z"):
+            raise LevelError(f"{where}: character {ch!r} isn't in the font "
+                             "(space to '_', letters)")
+    row = ev.get("row", 40)
+    if not 0 <= row <= TEXT_ROWS:
+        raise LevelError(f"{where}: row must be 0-{TEXT_ROWS}")
+    x = ev.get("x", "center")
+    if x in ("center", "centre"):
+        col = 64 - 2 * len(text)
+    else:
+        if not isinstance(x, int) or not 0 <= x <= 255:
+            raise LevelError(f"{where}: x must be 0-255 (pixels) or \"center\"")
+        col = x // 2
+    if col + 4 * len(text) > 128:
+        raise LevelError(f"{where}: text runs past the right edge "
+                         f"({len(text)} characters from x {col * 2})")
+    colour = ev.get("colour", ev.get("color", 15))
+    if not 0 <= colour <= 15:
+        raise LevelError(f"{where}: colour must be 0-15")
+    frames = ev.get("frames", 90)
+    if not 0 <= frames <= 0xFFFE:
+        raise LevelError(f"{where}: frames must be 0-65534 (0 = stays)")
+    out = struct.pack("<BBBBH", row, col, colour, 0, frames) + text.encode("ascii") + b"\0"
+    if len(out) % 2:
+        out += b"\0"
+    return out
 
 # Scenery sprite slots (docs/sprites.md): a level's "scenery" (up to 4
 # types from sprites/*.json with "kind": "scenery") are loaded into the
@@ -552,6 +629,13 @@ def encode_event(ev, idx):
         return OP_LOOP, b""
     if op == "wait_boss":       # hold the event list here while a boss is alive
         return OP_WAIT_BOSS, b""
+    if op == "text":
+        return OP_TEXT, text_params(ev, where)
+    if op == "backdrop":
+        name = ev.get("name")
+        if name == "mountains":
+            return OP_BACKDROP, bytes([0, 0])
+        return OP_BACKDROP, bytes([BACKDROPS[name], 0])
     if op == "speed":
         return OP_SPEED, struct.pack("<H", speed_val(ev["speed"], where))
     if op == "theme":
@@ -703,6 +787,21 @@ def compile_level(src):
         raise LevelError(f"header: theme must be 0-{NUM_THEMES - 1}")
     speed = speed_val(src.get("speed", 16), "header")
     events = [dict(e) for e in src.get("events", [])]
+    if src.get("banner", True) and not any(
+            e.get("op") == "text" and e.get("dist", 0) == 0 for e in events):
+        events = [dict(e) for e in DEFAULT_BANNER] + events
+    if "backdrop" in src:       # the level's starting backdrop
+        events = [{"dist": 0, "op": "backdrop", "name": src["backdrop"]}] + events
+    bnames = backdrop_names(src, events)
+    BACKDROPS.clear()
+    BACKDROPS.update({n: i + 1 for i, n in enumerate(bnames)})
+    btab = b""
+    if bnames:
+        btab = bytearray([len(bnames)])
+        for n in bnames:
+            path = ("BACK/" + backdrop_file(n)).encode()
+            btab += struct.pack("<H", len(path)) + path
+        btab = bytes(btab)
     paths = src.get("paths", {})
     PATH_INDEX.clear()
     PATH_INDEX.update({name: i for i, name in enumerate(paths)})
@@ -751,9 +850,10 @@ def compile_level(src):
     end = HEADER_SIZE + len(ptab) + len(pdata) + len(bdata) + len(body)
     eset_off = end if eset else 0
     sset_off = end + len(eset) if sset else 0
-    header = MAGIC + struct.pack("<BBHHHHH", VERSION, theme, speed, first_event, ptab_off,
-                                 eset_off, sset_off)
-    data = header + ptab + pdata + bdata + body + eset + sset
+    bd_off = end + len(eset) + len(sset) if btab else 0
+    header = MAGIC + struct.pack("<BBHHHHHH", VERSION, theme, speed, first_event, ptab_off,
+                                 eset_off, sset_off, bd_off)
+    data = header + ptab + pdata + bdata + body + eset + sset + btab
     if len(data) > MAX_SIZE:
         raise LevelError(f"level is {len(data)} bytes, max {MAX_SIZE}")
     return bytes(data)
@@ -762,8 +862,9 @@ def compile_level(src):
 def dump(data):
     names = {OP_END: "END", OP_SPEED: "SPEED", OP_AMBIENT: "AMBIENT",
              OP_PLACE: "PLACE", OP_THEME: "THEME", OP_LOOP: "LOOP", OP_WAVE: "WAVE",
-             OP_FORMATION: "FORMATION", OP_BOSS: "BOSS", OP_WAIT_BOSS: "WAIT_BOSS"}
-    ver, theme, speed, first, ptab, eset, sset = struct.unpack_from("<BBHHHHH", data, 4)
+             OP_FORMATION: "FORMATION", OP_BOSS: "BOSS", OP_WAIT_BOSS: "WAIT_BOSS",
+             OP_TEXT: "TEXT", OP_BACKDROP: "BACKDROP"}
+    ver, theme, speed, first, ptab, eset, sset, bd = struct.unpack_from("<BBHHHHHH", data, 4)
     print(f"header: v{ver} theme={theme} speed={speed} first=${first:04X} "
           f"paths=${ptab:04X} size={len(data)}")
     if eset:
@@ -793,7 +894,14 @@ def dump(data):
             print(f"  path {i} at ${po:04X}: {frames} frames, loop "
                   f"{'none' if loop == 0xFFFF else loop}, fire at {fires}")
     p = first
-    while p < (eset or sset or len(data)):
+    if bd:
+        n, q, files = data[bd], bd + 1, []
+        for _ in range(n):
+            ln = struct.unpack_from("<H", data, q)[0]
+            files.append(data[q + 2:q + 2 + ln].decode())
+            q += 2 + ln
+        print(f"  backdrops at ${bd:04X}: {', '.join(files)} (1-{n}; 0 = mountains)")
+    while p < (eset or sset or bd or len(data)):
         dist, op, ln = struct.unpack_from("<HBB", data, p)
         print(f"  ${p:04X} dist={dist:5d} {names.get(op, op):8s} len={ln:2d} "
               f"{data[p + 4:p + ln].hex(' ')}")

@@ -8,7 +8,8 @@ All code is in `App.Main.s` unless noted. Other docs:
 | [level-format.md](level-format.md) | Level JSON and `.LVL`: events, paths, waves, bosses, collisions, tests |
 | [sprites.md](sprites.md) | Per-level enemy and scenery sets, the sprite importer and tool, `.SPR` |
 | [editor.md](editor.md) | The web level editor and `tools/levelsim.py` |
-| [text.md](text.md) | The font, `DrawText` and the level-start banner |
+| [text.md](text.md) | The font, `text` events and `DrawText` |
+| [backdrops.md](backdrops.md) | The band above the horizon: mountains and the level's own |
 
 ---
 
@@ -20,7 +21,7 @@ banks `$55`-`$7F` are still free.
 
 | Address | Contents |
 |---|---|
-| `$400000` | `Decor_Mountain`: mountain backdrop (`MOUNT`, 7 KB) |
+| `$400000` | Backdrops: FTA's mountains (`MOUNT`), then the level's at `$402000`.. `$40C000`, 8 KB apart (docs/backdrops.md) |
 | `$40F000` | `FONT.BIN` (2 KB, optional; docs/text.md) |
 | `$410000`-`$41FFFF` | FTA shape data: explosion, shots, digits, shadow, `DIVERS`, `SHAPE.RUN` (Harrier) |
 | `$425000`-`$43BFFF` | Dragon `FACE`, `MID`, `BACK` shapes; `SIDEBAR` (`$430000`); enemy bullet shapes (`$432000`) |
@@ -92,7 +93,7 @@ bits of `$C034`):
 | 8 | Backdrop | `Damier_Rout` (checkerboard), `Mountain_Rout` |
 | 9 | `Print_Shape` | Objects back to front, player collision checks |
 | 10 | Harrier | Self-modified `JSL TABLE_ROUT+4` for the current frame |
-| 11 | Overlays | `UpdateFPS` (F toggles), `UpdateBanner` |
+| 11 | Overlays | `UpdateFPS` (F toggles), `UpdateText` (level messages) |
 | 12 | `WaitVBL`, copy | `TSBSpan` / `TSBRows`: changed rows to the display |
 
 ---
@@ -154,7 +155,7 @@ Unused numbers in between are left from FTA's fixed layout.
 
 Everything that appears is driven by the level file: scenery (`place`,
 `ambient`), waves and formations on paths, speed, colour themes, the
-dragon boss, `wait_boss`, `loop` / `end`. Events trigger on distance
+dragon boss, `wait_boss`, `text`, `backdrop`, `loop` / `end`. Events trigger on distance
 (`LevelStep`, advanced by `ScrollSpeed`), not frames. See
 [level-format.md](level-format.md). The sprites for each level's enemy and
 scenery types are loaded and built at level start (`LoadSets`,
@@ -310,6 +311,10 @@ the ProDOS image with `./cadius`. FTA's original assets come from
 `long,X` and `[dp],Y` only. Copy data to the data bank (as `FontCheck`
 does) or index with X.
 
+**No all-zero blocks in game files.** cadius stores a 512-byte block of
+zeros as a sparse block, and those read back as the boot block, not
+zeros (docs/backdrops.md).
+
 **`$C034` is shared.** Bits 0-3 are the border colour; bits 5-7 drive the
 clock chip (battery RAM). Always read-modify-write it (`SetBorder`).
 
@@ -320,8 +325,8 @@ All in `tools/`, Python 3 + Pillow.
 - Sprites: `tools/sprites.py import` (any image to an enemy or scenery
   type) and the web sprite tool, docs/sprites.md.
 - Font: `tools/font.py`, docs/text.md.
-- Mountains: `tools/mount2png.py` exports `MOUNT` (1024x28 at 2x);
-  `tools/png2mount.py image.png MOUNT` packs it back.
+- Backdrops: `tools/backdrop.py` packs `backdrops/*.png` (512 x 14) and
+  draws any packed one or FTA's `MOUNT` as a PNG, docs/backdrops.md.
 - FTA shapes: `tools/shp2png.py` / `tools/png2shp.py`,
   `shaperun2png.py` (Harrier frames).
 

@@ -149,6 +149,55 @@ def sprite_info(src):
 PINGPONG = [0, 1, 2, 3, 3, 3, 2, 1]
 
 
+def backdrop_png(name):
+    """A backdrop's band as a PNG (sky transparent): backdrops/<name>.png,
+    or FTA's MOUNT for "mountains". None if there's no such file."""
+    import backdrop
+    from PIL import Image
+    if name == "mountains":
+        p = os.path.join(os.path.expanduser("~/Downloads/SpaceHarrierGSSource/Space.Harrier"),
+                         "MOUNT")
+        if not os.path.exists(p):
+            return None
+        rows = backdrop.unpack(open(p, "rb").read())
+    else:
+        if not name.replace("_", "").isalnum():
+            return None
+        p = os.path.join(ROOT, "backdrops", name + ".png")
+        if not os.path.exists(p):
+            return None
+        rows = backdrop.indices(Image.open(p))
+    img = Image.new("RGBA", (backdrop.WIDTH, backdrop.ROWS))
+    img.putdata([(0, 0, 0, 0) if i in (0, 4, 14) else backdrop.RGB[i] + (255,)
+                 for row in rows for i in row])
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    return buf.getvalue()
+
+
+def font_rows():
+    """FONT.BIN glyphs (docs/text.md) as 64 x 8 row bitmasks (bit 7 = left
+    pixel), or None when the font hasn't been built."""
+    try:
+        data = open(os.path.join(ROOT, "build", "FONT.BIN"), "rb").read()
+    except OSError:
+        return None
+    if data[:2] != b"FN":
+        return None
+    first, count = data[2], data[3]
+    out = []
+    for c in range(count):
+        g = data[4 + 32 * c:4 + 32 * c + 32]
+        rows = []
+        for r in range(8):
+            bits = 0
+            for b in g[4 * r:4 * r + 4]:
+                bits = (bits << 2) | ((b >> 4) == 0xF) << 1 | ((b & 15) == 0xF)
+            rows.append(bits)
+        out.append(rows)
+    return {"first": first, "glyphs": out}
+
+
 def simulate(text):
     src = json.loads(text)
     data = levelc.compile_level(src)
@@ -177,11 +226,14 @@ def simulate(text):
             # [slot, nature, x, alt, z, depth, open, frame, col, row] (col/row None = off)
             objs.append([o["slot"], o["nature"], o["x"], o["alt"], o["z"], o["depth"],
                          o.get("open", 0), fi] + (list(box[:2]) if box else [None, None]))
-        out.append([f["step"], f["speed"], f["theme"], f["events"], objs])
+        # text: [row, byte column, colour, string] per message on screen
+        texts = [[t["row"], t["col"], t["colour"], t["text"]] for t in f["text"]]
+        out.append([f["step"], f["speed"], f["theme"], f["events"], objs, texts,
+                    f["backdrop"]])
     events = sorted(({"dist": e.get("dist", 0), "op": e.get("op")}
                      for e in src.get("events", [])), key=lambda e: e["dist"])
     return {"frames": out, "sprites": {str(k): v for k, v in info.items()},
-            "events": events, "size": len(data)}
+            "events": events, "size": len(data), "font": font_rows()}
 
 
 # ---------------------------------------------------------------- sprite tool
@@ -372,6 +424,11 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/mtime":
                 p = level_path(q.get("name", [""])[0])
                 return self.send(200, {"mtime": os.path.getmtime(p)})
+            if u.path.startswith("/api/backdrop/") and u.path.endswith(".png"):
+                png = backdrop_png(u.path[len("/api/backdrop/"):-4])
+                if png is None:
+                    return self.send(404, {"error": "no backdrop"})
+                return self.send(200, png, "image/png")
             if u.path.startswith("/api/sprite/") and u.path.endswith(".png"):
                 png, _ = atlas(u.path[len("/api/sprite/"):-4])
                 if png is None:

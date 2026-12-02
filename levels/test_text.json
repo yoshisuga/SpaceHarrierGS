@@ -1,0 +1,23 @@
+{
+  "name": "Text test: default banner, a message that stays, one on the ground, replace, clear, 5 at once (the 5th is dropped)",
+  "theme": 0,
+  "speed": 16,
+  "probe_steps": [10, 25, 40, 70, 95, 110, 130],
+  "probe_frames": 140,
+  "probe_invincible": true,
+  "check_text": true,
+  "events": [
+    { "dist": 20,  "op": "text", "text": "Stays", "row": 16, "x": 176, "frames": 0 },
+    { "dist": 30,  "op": "text", "text": "On the ground", "row": 170, "x": 8, "frames": 60 },
+    { "dist": 60,  "op": "text", "text": "Replaced", "row": 16, "x": 160, "frames": 0,
+      "why": "same row as 'Stays': replaces it" },
+    { "dist": 100, "op": "text", "text": "", "row": 16, "why": "empty text clears row 16" },
+    { "dist": 120, "op": "text", "text": "One", "row": 60, "frames": 0 },
+    { "dist": 120, "op": "text", "text": "Two", "row": 72, "frames": 0, "colour": 9 },
+    { "dist": 120, "op": "text", "text": "Three", "row": 84, "frames": 0 },
+    { "dist": 120, "op": "text", "text": "Four", "row": 96, "frames": 0 },
+    { "dist": 120, "op": "text", "text": "Five", "row": 108, "frames": 0,
+      "why": "all 4 messages in use: dropped" },
+    { "dist": 200, "op": "end" }
+  ]
+}

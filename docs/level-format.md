@@ -29,6 +29,8 @@ is dead):
 | `wave` | Enemies on a path: a line (`count`, `interval`, `dx`, `mirror`, `alternate`) or a `formation` (per-member x/altitude offset, delay, mirror) |
 | `boss` | A dragon: head on a path, a contiguous body of up to 7 segments, `health` hits, optional colours (see Bosses) |
 | `wait_boss` | Hold the events after it until the boss is gone |
+| `text` | Show a message anywhere on screen for some frames (docs/text.md) |
+| `backdrop` | Switch the band above the horizon: mountains or the level's own (docs/backdrops.md) |
 | `loop` / `end` | Restart from distance 0 / stop events |
 
 **Enemy paths** (timed in frames): `keys` (x, altitude, depth; straight
@@ -147,6 +149,8 @@ Events are sorted by `dist` when compiled. Several events can share a `dist`.
 | `theme` | `theme` 0-4 | Switches the stage colour theme. |
 | `loop` | none | Restarts the event list at distance 0 (endless test levels). |
 | `wait_boss` | none | Holds the event list here while a boss is alive (shot down or flown off ends it). Distance keeps counting, so the events after it that are already due fire the moment the boss is gone: `wait_boss` then `loop` restarts the level once the dragon is destroyed. Binary: WAIT_BOSS (opcode 9, 4 bytes). |
+| `text` | `text`, `row`=40, `x`="center", `colour`=15, `frames`=90 | Shows a message (docs/text.md). Levels open with a welcome banner unless `"banner": false`. |
+| `backdrop` | `name` | Switches the backdrop (docs/backdrops.md). A top-level `"backdrop"` sets the starting one. |
 | `end` | none | Stops event processing. Ambient spawning carries on. |
 
 ## Enemy paths and waves
@@ -433,7 +437,7 @@ that can't be hurt (dragon body, shield) deflects it.
 Little-endian. Loaded at `LEVEL_BASE` = `$438000` (bank `$43`, after the
 sidebar), max 32 KB.
 
-**Header (16 bytes)**
+**Header (18 bytes)**
 
 | Offset | Size | Field |
 |--------|------|-------|
@@ -445,6 +449,7 @@ sidebar), max 32 KB.
 | 10 | 2 | Offset of the path table (0 = no paths) |
 | 12 | 2 | Offset of the enemy set table (0 = default set; docs/sprites.md) |
 | 14 | 2 | Offset of the scenery set table (0 = default set) |
+| 16 | 2 | Offset of the backdrop table (0 = none; docs/backdrops.md) |
 
 **Events**: `dist` (word, steps), `op` (byte), `len` (byte, total event
 length including these 4 bytes), then parameters. The engine skips an opcode
@@ -462,6 +467,8 @@ it doesn't know by using `len`, so new opcodes don't break older engines.
 | FORMATION | $07 | 8 + 6n | type, path index, count n, pad, then n x [x (signed word), alt offset (signed byte), delay, mirror, pad] |
 | BOSS | $08 | 14 | see Bosses |
 | WAIT_BOSS | $09 | 4 | none |
+| TEXT | $0A | 10 + n + 1, even | row, byte column, colour, pad, frames (word, 0 = stays), text, 0 |
+| BACKDROP | $0B | 6 | backdrop (0 = mountains, 1-6 = the level's), pad |
 
 **Path table** (at the header's offset): count (word), then one word per
 path giving the path's offset in the file. **Path**: frame count (word),
@@ -501,6 +508,8 @@ tools/runtests.sh
 | `test_shield`, `test_shoot_enemy` | Tridents can only be shot while open |
 | `test_boss`, `test_boss_chain`, `test_wait_boss` | Dragon shot down, drawn as one piece, and `wait_boss` |
 | `test_enemyset`, `test_scenery`, `test_import`, `test_hexa`, `test_mammoth` | Per-level sprite sets, imported sprites, per-depth animation |
+| `test_text` | Text events: banner, stays, ground, replace, clear, 4 at once |
+| `test_backdrop` | Backdrop switches: mountains, city, forest, back |
 
 Each run also compares the editor's simulator (`tools/levelsim.py`) with
 the MAME trace frame by frame for levels with `"probe_trace": true`.

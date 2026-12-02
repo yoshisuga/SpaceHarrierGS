@@ -383,10 +383,12 @@ Taille          equ  16
             bcc    :mtnEven
             clc
             adc    #$0E00            ; odd: use second frame
-:mtnEven    tax
+:mtnEven    clc
+            adc    BackdropOfs       ; the level's backdrop (BD_BASE bank)
+            tax
             ; Set DBR to MOUNT data bank
             sep    #$20
-            lda    #^Decor_Mountain
+            lda    #^BD_BASE
             pha
             plb
             rep    #$20
@@ -437,7 +439,7 @@ _DrawMan    equ    *-3                ; points to the 3-byte JSL operand
             rep    #$30
             inc    AnimClock          ; sprite animations (every frame)
             jsr    UpdateFPS          ; debug FPS readout (F toggles)
-            jsr    UpdateBanner       ; level-start text (BannerText)
+            jsr    UpdateText         ; level messages (TEXT events)
             jsr    WaitVBL            ; sync before revealing new frame
             sep    #$20
             lda    #$00
@@ -645,14 +647,9 @@ FPS_ROW     equ    3
 ; Text (DrawText): FONT.BIN from tools/font.py, 64 glyphs of 8x8 pixels
 FONT_BASE   equ    $40F000          ; bank $40, after the mountain data
 FONT_HDR    equ    4                ; 'FN', first char, count
-BANNER_ROW  equ    40               ; level-start text: top line's screen row (sky)
-BANNER_LEN  equ    28               ; top line's characters (the longest)
-BANNER_COL  equ    64-BANNER_LEN*2  ; byte column: centred in the play area
-BANNER_OFF  equ    BANNER_ROW*160+BANNER_COL
-BANNER2_LEN equ    10               ; second line, 4 rows below the first line's cells
-BANNER2_ROW equ    BANNER_ROW+12
-BANNER2_OFF equ    BANNER2_ROW*160+64-BANNER2_LEN*2
-BANNER_FRAMES equ  90               ; about 3 seconds
+MSG_MAX     equ    4                ; on-screen messages at once (TEXT events)
+MSG_CHARS   equ    32               ; characters per message (the play area's width)
+MSG_STRIDE  equ    MSG_CHARS+2      ; MsgText bytes per message (zero end, pad)
 FPS_COL     equ    4
 FPS_OFFSET  equ    FPS_ROW*160+FPS_COL ; screen row 3, byte column 4
 
@@ -736,41 +733,168 @@ UpdateFPS
             sta    SkyR
 :ufRts      rts
 
-; UpdateBanner — while BannerTimer runs, draw the two banner lines every frame
-; (objects may have been drawn over it); when it runs out, erase it to sky
-; colour 0. Either way its cells are marked for copying to the screen.
-UpdateBanner
-            lda    BannerTimer
-            BEQL   :ubRts
-            dec
-            sta    BannerTimer
-            beq    :ubErase
-            lda    #$FFFF           ; colour 15 (white)
+; UpdateText — draw every active message (TEXT events, LevelText) and
+; count its frames down. Text has to be drawn every frame: the frame
+; after a message stops, the clear of last frame's dirty rows and columns
+; removes it. Each message's cells are marked dirty (DirtyTop, SkyL/SkyR)
+; so they get copied to the screen.
+UpdateText
+            ldx    #0
+:utLoop     lda    MsgTimer,x
+            BEQL   :utNext          ; free
+            cmp    #$FFFF
+            beq    :utDraw          ; stays until replaced
+            dec                     ; (drawn this frame either way: "frames"
+            sta    MsgTimer,x       ; is how many frames it shows)
+:utDraw     stx    _utIdx
+            lda    MsgColr,x
             sta    _txCol
-            bra    :ubDraw
-:ubErase    stz    _txCol
-            lda    #1
-            sta    _txErase         ; blank whole cells
-:ubDraw     ldx    #BANNER_OFF
-            ldy    #BannerText
+            txa                     ; Y = MsgText + index * MSG_STRIDE
+            lsr
+            tay
+            lda    #MsgText
+:utTxt      dey
+            bmi    :utTxtOk
+            clc
+            adc    #MSG_STRIDE
+            bra    :utTxt
+:utTxtOk    tay
+            lda    MsgOff,x
+            tax
             jsr    DrawText
-            ldx    #BANNER2_OFF
-            ldy    #BannerText2
-            jsr    DrawText
-            stz    _txErase
-:ubDirty    lda    #BANNER_ROW      ; make sure its cells get copied
+            ldx    _utIdx
+            lda    MsgRow,x         ; mark its cells for copying
             cmp    DirtyTop
-            bcs    :ubTop
+            bcs    :utTop
             sta    DirtyTop
-:ubTop      lda    #BANNER_COL
+:utTop      lda    MsgL,x
             cmp    SkyL
-            bcs    :ubL
+            bcs    :utL
             sta    SkyL
-:ubL        lda    #BANNER_COL+BANNER_LEN*4
+:utL        lda    MsgR,x
             cmp    SkyR
-            bcc    :ubRts
+            bcc    :utNext
             sta    SkyR
-:ubRts      rts
+:utNext     inx
+            inx
+            cpx    #MSG_MAX*2
+            BCCL   :utLoop
+            rts
+
+; LevelText — TEXT event at LEVEL_BASE+X: row, byte column, colour, pad,
+; frames (word, 0 = stays), then the zero-terminated text. It replaces
+; the message on the same row, else takes a free one (none free: dropped).
+; Empty text clears the row.
+LevelText
+            stx    _ltEvt
+            ldal   LEVEL_BASE+4,x   ; row
+            and    #$00FF
+            sta    _ltRow
+            ldy    #$FFFF           ; Y = free entry found
+            ldx    #0
+:ltFind     lda    MsgTimer,x
+            bne    :ltUsed
+            cpy    #$FFFF
+            bne    :ltFNext
+            txy                     ; first free entry
+            bra    :ltFNext
+:ltUsed     lda    MsgRow,x
+            cmp    _ltRow
+            beq    :ltHave          ; same row: replace it
+:ltFNext    inx
+            inx
+            cpx    #MSG_MAX*2
+            bcc    :ltFind
+            cpy    #$FFFF
+            BEQL   :ltRts           ; all in use: dropped
+            tyx
+:ltHave     stx    _utIdx
+            lda    _ltRow
+            sta    MsgRow,x
+            asl                     ; screen offset = row * 160 + column
+            asl
+            asl
+            asl
+            asl
+            sta    _ltTmp           ; row * 32
+            asl
+            asl
+            clc
+            adc    _ltTmp           ; row * 160
+            sta    _ltTmp
+            ldx    _ltEvt
+            ldal   LEVEL_BASE+5,x   ; column
+            and    #$00FF
+            ldx    _utIdx
+            sta    MsgL,x
+            clc
+            adc    _ltTmp
+            sta    MsgOff,x
+            ldx    _ltEvt
+            ldal   LEVEL_BASE+6,x   ; colour 0-15 -> nibble in all 4 places
+            and    #$000F
+            sta    _ltTmp
+            asl
+            asl
+            asl
+            asl
+            ora    _ltTmp
+            sta    _ltTmp
+            xba
+            ora    _ltTmp
+            ldx    _utIdx
+            sta    MsgColr,x
+            ldx    _ltEvt
+            ldal   LEVEL_BASE+8,x   ; frames
+            bne    :ltTime
+            lda    #$FFFF           ; 0: stays until replaced
+:ltTime     ldx    _utIdx
+            sta    MsgTimer,x
+            txa                     ; Y = MsgText + index * MSG_STRIDE
+            lsr
+            tay
+            lda    #MsgText
+:ltTxt      dey
+            bmi    :ltTxtOk
+            clc
+            adc    #MSG_STRIDE
+            bra    :ltTxt
+:ltTxtOk    tay
+            sty    _ltTmp           ; start of the copy
+            ldx    _ltEvt
+            sep    #$20
+            mx     %10
+:ltCopy     ldal   LEVEL_BASE+10,x
+            sta    0,y
+            beq    :ltEnd
+            inx
+            iny
+            tya
+            sec
+            sbc    _ltTmp
+            cmp    #MSG_CHARS
+            bcc    :ltCopy
+            lda    #0
+            sta    0,y              ; too long: cut at MSG_CHARS
+:ltEnd      rep    #$20
+            mx     %00
+            tya
+            sec
+            sbc    _ltTmp           ; characters
+            beq    :ltNone
+            ldx    _utIdx
+            asl
+            asl                     ; 4 bytes each
+            clc
+            adc    MsgL,x
+            cmp    #129
+            bcc    :ltR
+            lda    #128
+:ltR        sta    MsgR,x
+            rts
+:ltNone     ldx    _utIdx
+            stz    MsgTimer,x       ; empty text: clear the row
+:ltRts      rts
 
 ; DrawText — draw the zero-terminated string at Y (data bank) at screen
 ; byte offset X (from $2000 in the shadow buffer): 8x8 cells, 4 bytes
@@ -875,9 +999,17 @@ FontCheck
             inc    FontOk
 :fcRts      rts
 
-BannerText  asc    'WELCOME TO THE FANTASY ZONE!',00
-BannerText2 asc    'GET READY!',00
-BannerTimer da     0
+MsgTimer    ds     MSG_MAX*2        ; frames left (0 = free, $FFFF = stays)
+MsgOff      ds     MSG_MAX*2        ; screen offset of the first cell
+MsgColr     ds     MSG_MAX*2        ; colour nibble x 4
+MsgRow      ds     MSG_MAX*2        ; top row (dirty marking, same-row replace)
+MsgL        ds     MSG_MAX*2        ; byte columns [MsgL, MsgR)
+MsgR        ds     MSG_MAX*2
+MsgText     ds     MSG_MAX*MSG_STRIDE
+_utIdx      ds     2
+_ltEvt      ds     2
+_ltRow      ds     2
+_ltTmp      ds     2
 FontOk      da     0
 _txScr      ds     2
 _txCol      ds     2
@@ -1964,6 +2096,14 @@ LOP_WAVE    equ  6
 LOP_FORMATION equ 7
 LOP_BOSS    equ  8
 LOP_WAITBOSS equ 9          ; hold the event list here while a boss is alive
+LOP_TEXT    equ  10         ; show a message (LevelText)
+LOP_BACKDROP equ 11         ; switch the backdrop band (docs/backdrops.md)
+; Backdrops: FTA's mountains at $400000 (0), the level's at $402000.. (1-6),
+; 8 KB apart in bank $40 (the font is at $40F000). MOUNT layout, 7 KB each.
+BD_BASE     equ  $400000
+BD_STRIDE   equ  $2000
+BD_MAX      equ  6
+BD_SIZE     equ  $1C00
 RESERVED_DEPTH equ $FFFE       ; enemy slot reserved by a wave, not yet visible
 SPEED_MIN   equ  1
 SPEED_MAX   equ  48            ; ground step = speed/2 must stay < 30
@@ -2901,10 +3041,15 @@ CheckFireFrame
 ; file the game runs as a blank slate (no events, no ambient scenery).
 InitLevel
             rep    #$30
-            lda    #BANNER_FRAMES
-            sta    BannerTimer      ; "GET READY" at the start
+            ldx    #MSG_MAX*2-2     ; no messages on screen
+:ilMsg      stz    MsgTimer,x
+            dex
+            dex
+            bpl    :ilMsg
             stz    EsetOff          ; default enemy set unless the level has one
             stz    SsetOff          ; ...and default scenery set
+            stz    BdSetOff         ; no backdrops of its own
+            stz    BackdropOfs      ; FTA's mountains
             lda    #DEFAULT_SPEED
             sta    ScrollSpeed
             stz    LevelActive
@@ -2935,11 +3080,77 @@ InitLevel
             sta    EsetOff
             ldal   LEVEL_BASE+14    ; scenery set table offset (0 = default)
             sta    SsetOff
+            ldal   LEVEL_BASE+16    ; backdrop table offset (0 = none)
+            sta    BdSetOff
             ldal   LEVEL_BASE+5     ; theme ($FF = keep)
             and    #$00FF
             jsr    SetTheme
 :ilDone     jsr    LoadSets
+            jsr    LoadBackdrops
             rts
+
+; LoadBackdrops — load the level's backdrop files (table at LEVEL_BASE +
+; BdSetOff: count byte, then GS/OS paths: length word + 'BACK/NAME.BD')
+; into backdrops 1.., at BD_BASE + n * BD_STRIDE. Each is zeroed first, so
+; a missing file shows plain sky.
+LoadBackdrops
+            rep    #$30
+            lda    BdSetOff
+            BEQL   :lbRts
+            tax
+            ldal   LEVEL_BASE,x     ; count
+            and    #$00FF
+            cmp    #BD_MAX+1
+            bcc    :lbCnt
+            lda    #BD_MAX
+:lbCnt      sta    _bdLeft
+            inx                     ; first path
+            stx    _bdPos
+            lda    #BD_STRIDE       ; backdrop 1
+            sta    _bdDest
+:lbNext     lda    _bdLeft
+            BEQL   :lbRts
+            ldx    _bdDest          ; zero it: missing file = plain sky
+            ldy    #BD_SIZE/2
+            lda    #0
+:lbZero     stal   BD_BASE,x
+            inx
+            inx
+            dey
+            bne    :lbZero
+            lda    #LEVEL_BASE      ; path: in the level file
+            clc
+            adc    _bdPos
+            sta    LF_Path
+            lda    #^LEVEL_BASE
+            sta    LF_Path+2
+            lda    _bdDest
+            sta    LF_DestAddr
+            lda    #^BD_BASE
+            sta    LF_DestAddr+2
+            lda    #$FFFF
+            sta    FileIdx          ; not an AssetTbl file
+            ldx    _bdPos
+            ldal   LEVEL_BASE,x     ; path length
+            clc
+            adc    #2
+            adc    _bdPos
+            sta    _bdPos
+            jsr    LoadOneFile
+            rep    #$30
+            lda    _bdDest
+            clc
+            adc    #BD_STRIDE
+            sta    _bdDest
+            dec    _bdLeft
+            bra    :lbNext
+:lbRts      rts
+
+_bdLeft     ds     2
+_bdPos      ds     2
+_bdDest     ds     2
+BdSetOff    da     0
+BackdropOfs da     0                ; backdrop n * BD_STRIDE (Mountain_Rout's X base)
 
 ; SetSpeed — A = speed in Z units/frame, clamped to SPEED_MIN..SPEED_MAX
 SetSpeed
@@ -3016,9 +3227,27 @@ RunLevel
             BEQL   :rlBoss
             cmp    #LOP_WAITBOSS
             BEQL   :rlWaitB
+            cmp    #LOP_TEXT
+            BEQL   :rlText
+            cmp    #LOP_BACKDROP
+            BEQL   :rlBack
             BRL    :rlSkip          ; unknown opcode: skip it by length
 :rlWaitB    lda    BossActive       ; boss still alive: stay on this event
             BNEL   :rlRts           ; (distance keeps counting meanwhile)
+            BRL    :rlSkip
+:rlBack     ldal   LEVEL_BASE+4,x   ; backdrop 0-6
+            and    #$00FF
+            cmp    #BD_MAX+1
+            BCSL   :rlSkip          ; out of range: ignored
+            xba                     ; x BD_STRIDE ($2000)
+            asl
+            asl
+            asl
+            asl
+            asl
+            sta    BackdropOfs
+            BRL    :rlSkip
+:rlText     jsr    LevelText
             BRL    :rlSkip
 :rlWave     jsr    LevelWave
             BRL    :rlSkip

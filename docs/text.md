@@ -1,8 +1,36 @@
-# Text: font and DrawText
+# Text: font, text events and DrawText
 
-The engine draws text with an 8x8 pixel font loaded from `FONT.BIN`. At
-level start it shows a two-line banner, "WELCOME TO THE FANTASY ZONE!" and
-"GET READY!", for 90 frames.
+Levels show text with the `text` event, in an 8x8 pixel font loaded from
+`FONT.BIN`. Unless a level says otherwise, it opens with "WELCOME TO THE
+FANTASY ZONE!" and "GET READY!" for 90 frames.
+
+## In a level
+
+```json
+{ "dist": 300, "op": "text", "text": "Boss ahead!", "row": 60, "frames": 120 }
+```
+
+| Field | Default | |
+|---|---|---|
+| `text` | | Up to 32 characters: space to `_` and letters (lowercase shows as uppercase). `""` clears the row |
+| `row` | 40 | Screen row of the text's top, 0-192 (the horizon is near row 139) |
+| `x` | `"center"` | Left edge in pixels, 0-255 (even), or `"center"`: centred in the 256-pixel play area |
+| `colour` | 15 | Palette index 0-15. The colour comes from that row's palette: 15 is white in the sky, 9 yellow |
+| `frames` | 90 | How many frames it shows; 0 = until a `text` on the same row replaces or clears it |
+
+- Up to 4 messages at once. A `text` on a row that already has one
+  replaces it; with 4 on screen a new one is dropped.
+- Text can go anywhere in the play area: sky, mountains, ground. It draws
+  over sprites and the Harrier.
+- The default banner is two `text` events at distance 0 that the compiler
+  adds. `"banner": false` in the level turns it off, and so does any
+  `text` event of the level's own at distance 0. Levels that `loop` show
+  it again on every pass.
+
+The editor preview draws the text with the real font (after `./build.sh`
+has made `build/FONT.BIN`). `levels/test_text.json` tests it in MAME
+(`tools/check_text.py`: each message's pixels shown or absent in every
+snapshot as the simulator says).
 
 ## Font
 
@@ -52,9 +80,15 @@ The play area is redrawn every frame, so text in it has to be drawn every
 frame too, after `Print_Shape` and the Harrier and before `WaitVBL`. Its
 rows must also be marked for copying to the screen: lower `DirtyTop` to the
 text's top row and widen `SkyL` / `SkyR` to its columns, the way
-`UpdateBanner` does.
+`UpdateText` does.
 
-**Banner:** `InitLevel` sets `BannerTimer` to `BANNER_FRAMES` (90).
-`UpdateBanner` draws `BannerText` (row `BANNER_ROW`, centred in the
-256-pixel play area) and `BannerText2` 12 rows below it every frame. On the
-last frame it erases both lines to sky colour 0.
+**Messages:** `LevelText` (TEXT event, opcode 10) fills one of
+`MSG_MAX` (4) entries: `MsgTimer` (frames left; `$FFFF` = stays), `MsgOff`
+(screen offset), `MsgColr`, `MsgRow`, `MsgL` / `MsgR` (byte columns) and
+the string, copied to `MsgText`. `UpdateText` draws each active entry
+every frame, marks its cells dirty and counts its frames down. Nothing is
+ever erased: the frame after a message stops, the usual clear of last
+frame's dirty rows and columns removes it.
+
+TEXT event binary: row, byte column, colour, pad, frames (word, 0 =
+stays), then the text and a zero byte, padded to an even length.
