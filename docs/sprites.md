@@ -60,6 +60,15 @@ every size the engine needs:
 - **Animation:** `--anim` images (with the main image) are spread over the
   engine's 4 depth-0 animation frames (played 0,1,2,3,3,3,2,1). A type has
   16 frames at most, so with animation it gets 12 depth sizes.
+  Poses drawn on one canvas are cropped by the box around all of them, so
+  they keep their positions. Poses on canvases of different sizes are each
+  cropped to their art, scaled like the main image (never stretched) and
+  centred. The animation frames are as big as the largest pose, so they
+  cost the most code: check the "built code" line (4 poses at width 64
+  overflow a 32 KB slot; 56 fits).
+- **Background:** the top-left pixel's colour is the background. A solid
+  line of another colour along an edge (a screenshot's window border) is
+  removed too.
 - **Output:** `sprites/<name>/00.png`.. one PNG per frame at game size (edit
   them by hand if a small size needs touching up: the packer reads these
   PNGs), `sprites/<name>/preview.png` (every frame at 3x on sky and

@@ -92,9 +92,17 @@ def atlas(key):
     from their packed build file (build/SPR, made by ./build.sh). Enemy
     types made from the FTA/arcade files and the dragon stay outlined boxes
     of the engine's sizes (import your own art to see them drawn)."""
-    if key in _atlas:
-        return _atlas[key]
     reg = sprites.registry()
+    # cached until the type's files change (re-import, rebuild)
+    stamp = None
+    if key in reg:
+        t = reg[key]
+        files = [os.path.join(sprites.ROOT, "sprites", key + ".json"), spr_path(t)]
+        if "source_frames" in t:
+            files += sprites.frame_paths(t)
+        stamp = tuple(os.path.getmtime(f) if os.path.exists(f) else 0 for f in files)
+    if key in _atlas and _atlas[key][0] == stamp:
+        return _atlas[key][1]
     if key in reg:
         t = reg[key]
         if "source_frames" in t and all(os.path.exists(p) for p in sprites.frame_paths(t)):
@@ -108,7 +116,7 @@ def atlas(key):
     else:
         nat = next(n for n, k in FIXED.items() if k == key)
         res = (None, [[0, 2 * nb, r] for _, r, nb in levelsim.dragon_frames()[nat]])
-    _atlas[key] = res
+    _atlas[key] = (stamp, res)
     return res
 
 

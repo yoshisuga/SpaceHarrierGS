@@ -180,6 +180,31 @@ def nearest(rgb, allowed):
     return best
 
 
+def _clear_border_lines(im, px):
+    """Screenshot crops often keep a 1-2 px line of window border along an
+    edge: an outer row or column of one colour that isn't the background
+    (the opposite corner's colour). Make such lines transparent."""
+    def solid(cells):
+        c = {px[x, y] for x, y in cells}
+        return c.pop() if len(c) == 1 else None
+    for _ in range(2):
+        edges = {"l": [(0, y) for y in range(im.height)],
+                 "r": [(im.width - 1, y) for y in range(im.height)],
+                 "t": [(x, 0) for x in range(im.width)],
+                 "b": [(x, im.height - 1) for x in range(im.width)]}
+        bg = {px[0, 0], px[im.width - 1, im.height - 1], px[0, im.height - 1],
+              px[im.width - 1, 0]}
+        for side, cells in edges.items():
+            c = solid(cells)
+            if c and c[3] == 255:
+                # the background is whatever the other corners mostly are
+                inner = {"l": (1, 0), "r": (im.width - 2, 0), "t": (0, 1),
+                         "b": (0, im.height - 2)}[side]
+                if px[inner] != c:
+                    for x, y in cells:
+                        px[x, y] = (0, 0, 0, 0)
+
+
 def load_source(path, key=None, crop=True):
     """An image as RGBA, background made transparent, cropped to the art
     (crop=False: uncropped, and the art's box)."""
@@ -190,6 +215,7 @@ def load_source(path, key=None, crop=True):
                  for y in range(0, im.height, max(1, im.height // 16)))
     if key is not None or opaque:
         k = tuple(int(key[i:i + 2], 16) for i in (0, 2, 4)) if key else px[0, 0][:3]
+        _clear_border_lines(im, px)
         for y in range(im.height):
             for x in range(im.width):
                 if sum(abs(a - b) for a, b in zip(px[x, y][:3], k)) <= 24:
@@ -354,11 +380,21 @@ def plan_import(name, image, width=64, height=None, depths=None, anim=(), anim_s
             ah = max(2, int(round((u[3] - u[1]) * sy)))
             srcs = [im.crop(u) for im, _ in full]
         else:
-            print("note: animation images differ in size from the main image: each is "
-                  "cropped and scaled on its own (draw them on the same canvas to keep "
-                  "poses aligned)")
-            aw, ah = sizes[0]
-            srcs = [im.crop(b) for im, b in full]
+            # different canvases: crop each pose to its art, scale all of them
+            # like the main image (no stretching) and centre them in one box
+            print("note: animation images differ in canvas size: each pose is cropped "
+                  "to its art and centred (draw them on one canvas to control placement)")
+            Image = _img()
+            crops = [im.crop(b) for im, b in full]
+            W, H = max(c.width for c in crops), max(c.height for c in crops)
+            srcs = []
+            for c in crops:
+                pad = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+                pad.paste(c, ((W - c.width) // 2, (H - c.height) // 2))
+                srcs.append(pad)
+            sx, sy = sizes[0][0] / crops[0].width, sizes[0][1] / crops[0].height
+            aw = max(4, int(round(W * sx / 2)) * 2)
+            ah = max(2, int(round(H * sy)))
         # spread the images over the engine's 4 ping-pong frames
         pick = [srcs[round(i * (len(srcs) - 1) / (ANIM_FRAMES - 1))] for i in range(ANIM_FRAMES)]
         frames += [render(s, aw, ah, allowed) for s in pick]

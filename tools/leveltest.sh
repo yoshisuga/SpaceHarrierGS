@@ -27,6 +27,12 @@ OUT="$ROOT/test"
 DISK="$OUT/leveltest.2mg"
 
 mkdir -p "$OUT" build
+# Sprite types changed since the game disk was built (re-import): rebuild
+# it, or the test would fly the old .SPR files
+if [ -n "$(find sprites -newer SpaceHarrier.2mg -type f 2>/dev/null | head -1)" ]; then
+    echo "sprites changed since SpaceHarrier.2mg was built: running ./build.sh"
+    ./build.sh >/dev/null
+fi
 python3 tools/levelc.py "$LEVEL" -o "build/LT.LVL"
 cp SpaceHarrier.2mg "$DISK"
 mkdir -p build/lt && cp build/LT.LVL "build/lt/L1.LVL#060000"
