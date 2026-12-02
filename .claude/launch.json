@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "level-editor",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": ["tools/editor/server.py", "--port", "8765"],
+      "port": 8765
+    }
+  ]
+}

@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Level editor — preview</title>
+<style>
+  :root { --bg:#16181d; --panel:#1f232b; --line:#323844; --fg:#d8dde6; --dim:#8a93a3;
+          --accent:#6cb6ff; --err:#ff7b72; --ok:#7ee787; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg);
+         font:13px/1.4 ui-sans-serif, -apple-system, "Segoe UI", sans-serif; }
+  header { display:flex; gap:8px; align-items:center; padding:8px 12px;
+           border-bottom:1px solid var(--line); background:var(--panel); }
+  header h1 { font-size:14px; margin:0 12px 0 0; font-weight:600; }
+  select, button, input[type=number] { background:#2a303b; color:var(--fg);
+           border:1px solid var(--line); border-radius:5px; padding:4px 8px; font:inherit; }
+  button:hover { border-color:var(--accent); cursor:pointer; }
+  button.primary { background:#1f4e7a; border-color:#2f6ea8; }
+  #status { margin-left:auto; color:var(--dim); white-space:nowrap; overflow:hidden;
+            text-overflow:ellipsis; max-width:50vw; }
+  #status.err { color:var(--err); } #status.ok { color:var(--ok); }
+  main { display:grid; grid-template-columns: minmax(0, 768px) minmax(280px, 1fr); gap:12px; padding:12px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  .view { display:flex; flex-direction:column; gap:8px; }
+  canvas#game { width:100%; aspect-ratio: 256 / 240; image-rendering:pixelated;
+                border:1px solid var(--line); background:#000; }
+  .controls { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+  .controls .read { color:var(--dim); font-variant-numeric:tabular-nums; margin-left:6px; }
+  #scrub { width:100%; }
+  canvas#timeline { width:100%; height:34px; border:1px solid var(--line); background:var(--panel);
+                    cursor:pointer; }
+  .side { display:flex; flex-direction:column; gap:8px; min-width:0; }
+  textarea { width:100%; height:430px; resize:vertical; background:#11141a; color:var(--fg);
+             border:1px solid var(--line); border-radius:5px; padding:8px;
+             font:12px/1.45 ui-monospace, Menlo, monospace; tab-size:2; }
+  table { border-collapse:collapse; width:100%; font:12px ui-monospace, Menlo, monospace; }
+  th, td { padding:2px 6px; text-align:right; border-bottom:1px solid var(--line); }
+  th { color:var(--dim); font-weight:normal; } td:nth-child(2), th:nth-child(2) { text-align:left; }
+  tr.hl td { background:#24344a; }
+  .objs { max-height:230px; overflow:auto; border:1px solid var(--line); border-radius:5px; }
+  label { color:var(--dim); display:flex; gap:4px; align-items:center; }
+  .events { color:var(--dim); min-height:1.4em; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Level preview</h1>
+  <select id="levels"></select>
+  <button id="load">Load</button>
+  <button id="run" class="primary" title="Compile and simulate (Ctrl/Cmd+Enter)">Preview</button>
+  <button id="save" title="Compile, then save (Ctrl/Cmd+S)">Save</button>
+  <span id="status"></span>
+</header>
+<main>
+  <section class="view">
+    <canvas id="game" width="256" height="200"></canvas>
+    <div class="controls">
+      <button id="first" title="First frame (Home)">⏮</button>
+      <button id="back" title="Back one frame (←)">◀︎</button>
+      <button id="play" title="Play / pause (space)">▶︎</button>
+      <button id="fwd" title="Forward one frame (→)">▶︎|</button>
+      <label>fps <select id="fps"><option>15</option><option selected>30</option><option>60</option></select></label>
+      <label><input type="checkbox" id="labels" checked> labels</label>
+      <label><input type="checkbox" id="trails"> trails</label>
+      <span class="read" id="readout"></span>
+    </div>
+    <input type="range" id="scrub" min="0" max="0" value="0">
+    <canvas id="timeline" width="768" height="34"></canvas>
+    <div class="events" id="fired"></div>
+  </section>
+  <section class="side">
+    <textarea id="src" spellcheck="false"></textarea>
+    <div class="objs"><table id="objtab"></table></div>
+  </section>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const cv = $("game"), g = cv.getContext("2d");
+const tl = $("timeline"), tg = tl.getContext("2d");
+let sim = null, frame = 0, playing = false, timer = null, current = null;
+const images = {};
+
+// Kind colours for boxes (objects without imported art)
+const KIND = { tree:"#3fb950", rock:"#a5a5a5", bush:"#56d364", dragon_head:"#ff7b72",
+               dragon_mid:"#f0883e", dragon_back:"#d29922" };
+const SLOTCOL = ["#ff5f56", "#ffd33d", "#e86bff", "#ff9f43"];
+const HORIZON = 139, DECAL = [56,44,34,28,22,18,15,12,10,8,6,5,4,3,2,1];
+
+function status(msg, cls) { const s = $("status"); s.textContent = msg; s.className = cls || ""; }
+
+async function api(path, opts) {
+  const r = await fetch(path, opts);
+  const ct = r.headers.get("Content-Type") || "";
+  const body = ct.includes("json") ? await r.json() : await r.text();
+  if (!r.ok) throw new Error(body.error || body);
+  return body;
+}
+
+async function listLevels() {
+  const names = await api("/api/levels");
+  const sel = $("levels"); sel.innerHTML = "";
+  for (const n of names) sel.add(new Option(n, n));
+  const last = localStorage.getItem("level") || "level1.json";
+  if (names.includes(last)) sel.value = last;
+}
+
+async function load() {
+  const name = $("levels").value;
+  $("src").value = await api("/api/level?name=" + encodeURIComponent(name));
+  localStorage.setItem("level", name);
+  current = name;
+  status("loaded " + name);
+  await run();
+}
+
+async function run() {
+  stop();
+  status("compiling…");
+  try {
+    sim = await api("/api/simulate", { method:"POST", body:$("src").value });
+  } catch (e) { status(e.message, "err"); return; }
+  for (const k in sim.sprites) {
+    const s = sim.sprites[k];
+    if (s.art && !images[s.key]) {
+      images[s.key] = new Image();
+      images[s.key].src = "/api/sprite/" + s.key + ".png?" + Date.now();
+      images[s.key].onload = draw;
+    }
+  }
+  $("scrub").max = sim.frames.length - 1;
+  frame = Math.min(frame, sim.frames.length - 1);
+  status(`${sim.size} bytes, ${sim.frames.length} frames simulated`, "ok");
+  drawTimeline(); draw();
+}
+
+async function save() {
+  const name = $("levels").value;
+  try {
+    const r = await api("/api/level?name=" + encodeURIComponent(name),
+                        { method:"POST", body:$("src").value });
+    status(`saved ${r.saved} (${r.size} bytes compiled)`, "ok");
+    await run();
+  } catch (e) { status("not saved: " + e.message, "err"); }
+}
+
+// ---------------------------------------------------------------- drawing
+function drawBackground(f) {
+  g.fillStyle = "#3b5f8c"; g.fillRect(0, 0, 256, HORIZON + 1);
+  // ground bands per depth (row of each whole depth's ground point)
+  let prev = HORIZON + 1;
+  for (let d = 15; d >= -1; d--) {
+    const row = d < 0 ? 200 : HORIZON + DECAL[d];
+    g.fillStyle = (d & 1) ? "#3e5f35" : "#4a6e40";
+    g.fillRect(0, prev, 256, row - prev); prev = row;
+  }
+  g.fillStyle = "#2c3038"; g.fillRect(256, 0, 0, 200);
+}
+
+function drawObj(o, f, label) {
+  const [slot, nat, x, alt, z, depth, open, fi, col, row] = o;
+  if (col === null) return;
+  const s = sim.sprites[nat]; if (!s) return;
+  const [ax, w, h] = s.frames[fi];
+  const px = col * 2, py = row;
+  const img = images[s.key];
+  if (s.art && img && img.complete && img.naturalWidth) {
+    g.drawImage(img, ax, 0, w, h, px, py, w, h);
+  } else {
+    const c = KIND[s.key] || SLOTCOL[[0x83,0x84,0x85,0x8A].indexOf(nat)] || "#fff";
+    g.fillStyle = c + "55"; g.fillRect(px, py, w, h);
+    g.strokeStyle = c; g.lineWidth = 1; g.strokeRect(px + .5, py + .5, w - 1, h - 1);
+  }
+  if (label) {
+    g.font = "6px ui-monospace, monospace"; g.fillStyle = "#fff";
+    g.fillText(slot >= 8 ? String(slot) : "", px + 1, py + 6);
+  }
+}
+
+function draw() {
+  if (!sim) return;
+  const f = sim.frames[frame];
+  const [step, speed, theme, events, objs] = f;
+  drawBackground(f);
+  if ($("trails").checked) drawTrails();
+  // far to near (bigger z first), enemies after scenery at equal z
+  const order = objs.slice().sort((a, b) => (b[4] - a[4]) || (a[0] - b[0]));
+  for (const o of order) drawObj(o, f, $("labels").checked);
+  // player area (test default: col 60, row 140, 16 bytes x 48 rows)
+  g.strokeStyle = "#ffffff88"; g.setLineDash([2, 2]);
+  g.strokeRect(120.5, 140.5, 31, 47); g.setLineDash([]);
+  g.fillStyle = "#2c3038"; g.fillRect(256, 0, 64, 200);
+  $("scrub").value = frame;
+  $("readout").textContent = `frame ${frame + 1}/${sim.frames.length}  dist ${step}  speed ${speed}  theme ${theme}`;
+  const recent = [];
+  for (let i = frame; i >= 0 && i > frame - 90; i--)
+    if (sim.frames[i][3].length) recent.push(`${i + 1}: ${sim.frames[i][3].join(", ")}`);
+  $("fired").textContent = recent.length ? "events — " + recent.slice(0, 4).join("   ·   ") : "";
+  drawTable(objs);
+  drawTimelineCursor();
+}
+
+function drawTrails() {
+  g.fillStyle = "#ffffffaa";
+  for (let i = Math.max(0, frame - 60); i < frame; i++) {
+    for (const o of sim.frames[i][4]) {
+      if (o[0] < 8 || o[8] === null) continue;
+      const s = sim.sprites[o[1]], [, w, h] = s.frames[o[7]];
+      g.fillRect(o[8] * 2 + w / 2, o[9] + h, 1, 1);
+    }
+  }
+}
+
+function drawTable(objs) {
+  let h = "<tr><th>slot</th><th>type</th><th>x</th><th>alt</th><th>z</th><th>depth</th><th>open</th><th>on</th></tr>";
+  for (const o of objs.slice().sort((a, b) => a[0] - b[0])) {
+    const s = sim.sprites[o[1]];
+    h += `<tr><td>${o[0]}</td><td>${s ? s.key : o[1]}</td><td>${o[2]}</td><td>${o[3]}</td>` +
+         `<td>${o[4]}</td><td>${o[5]}</td><td>${o[6] ? "●" : ""}</td><td>${o[8] === null ? "off" : ""}</td></tr>`;
+  }
+  $("objtab").innerHTML = h;
+}
+
+// ---------------------------------------------------------------- timeline
+let tlBase = null;
+function drawTimeline() {
+  const W = tl.width, H = tl.height, n = sim.frames.length;
+  tg.fillStyle = "#1f232b"; tg.fillRect(0, 0, W, H);
+  // enemies on screen per frame (height)
+  tg.fillStyle = "#2f6ea8";
+  for (let i = 0; i < n; i++) {
+    const c = sim.frames[i][4].filter(o => o[0] >= 8).length;
+    if (c) { const x = i / n * W; tg.fillRect(x, H - c * 3, Math.max(1, W / n), c * 3); }
+  }
+  tg.font = "10px ui-monospace, monospace";
+  for (let i = 0; i < n; i++) {
+    const ev = sim.frames[i][3]; if (!ev.length) continue;
+    const x = Math.round(i / n * W) + .5;
+    tg.strokeStyle = ev.includes("loop") || ev.includes("end") ? "#ff7b72" : "#d2a8ff";
+    tg.beginPath(); tg.moveTo(x, 0); tg.lineTo(x, 12); tg.stroke();
+    tg.fillStyle = "#c9d1d9"; tg.fillText(ev[0], x + 2, 10);
+  }
+  tlBase = tg.getImageData(0, 0, W, H);
+}
+function drawTimelineCursor() {
+  if (!tlBase) return;
+  tg.putImageData(tlBase, 0, 0);
+  const x = Math.round(frame / sim.frames.length * tl.width) + .5;
+  tg.strokeStyle = "#fff"; tg.beginPath(); tg.moveTo(x, 0); tg.lineTo(x, tl.height); tg.stroke();
+}
+tl.addEventListener("mousedown", e => {
+  const seek = ev => { const r = tl.getBoundingClientRect();
+    go(Math.floor((ev.clientX - r.left) / r.width * sim.frames.length)); };
+  seek(e);
+  const up = () => { window.removeEventListener("mousemove", seek); window.removeEventListener("mouseup", up); };
+  window.addEventListener("mousemove", seek); window.addEventListener("mouseup", up);
+});
+
+// ---------------------------------------------------------------- playback
+function go(f) { if (!sim) return; frame = Math.max(0, Math.min(sim.frames.length - 1, f)); draw(); }
+function stop() { playing = false; clearInterval(timer); $("play").textContent = "▶︎"; }
+function play() {
+  if (!sim) return;
+  if (playing) return stop();
+  if (frame >= sim.frames.length - 1) frame = 0;
+  playing = true; $("play").textContent = "⏸";
+  timer = setInterval(() => { if (frame >= sim.frames.length - 1) return stop(); go(frame + 1); },
+                      1000 / +$("fps").value);
+}
+$("play").onclick = play;
+$("first").onclick = () => go(0);
+$("back").onclick = () => go(frame - 1);
+$("fwd").onclick = () => go(frame + 1);
+$("scrub").oninput = e => go(+e.target.value);
+$("fps").onchange = () => { if (playing) { stop(); play(); } };
+$("labels").onchange = draw; $("trails").onchange = draw;
+$("load").onclick = load; $("run").onclick = run; $("save").onclick = save;
+$("levels").onchange = load;
+document.addEventListener("keydown", e => {
+  const mod = e.metaKey || e.ctrlKey;
+  if (mod && e.key === "Enter") { e.preventDefault(); run(); return; }
+  if (mod && e.key === "s") { e.preventDefault(); save(); return; }
+  if (document.activeElement === $("src")) return;
+  if (e.key === " ") { e.preventDefault(); play(); }
+  else if (e.key === "ArrowLeft") go(frame - (e.shiftKey ? 10 : 1));
+  else if (e.key === "ArrowRight") go(frame + (e.shiftKey ? 10 : 1));
+  else if (e.key === "Home") go(0);
+});
+
+listLevels().then(load).catch(e => status(e.message, "err"));
+</script>
+</body>
+</html>

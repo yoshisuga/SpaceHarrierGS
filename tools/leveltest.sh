@@ -99,4 +99,11 @@ if grep -q '"check_ambient": *true' "$LEVEL"; then
     echo "== Ambient =="
     python3 tools/check_ambient.py "$LEVEL" "$OUT/levelprobe.jsonl" || status=1
 fi
+# Editor preview: the simulator (tools/levelsim.py) must match the engine
+# frame by frame (enemy slots) on every traced level
+if grep -q '"probe_trace": *true' "$LEVEL"; then
+    echo
+    echo "== Simulator =="
+    python3 tools/levelsim.py build/LT.LVL --check "$OUT/levelprobe.jsonl" || status=1
+fi
 exit $status
