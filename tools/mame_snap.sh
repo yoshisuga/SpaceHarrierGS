@@ -34,7 +34,8 @@ cp "$BASE_HDV" "$OUT/test.hdv"
 cp "$SRC/SpaceHarrier#B30000" "$OUT/Start#B30000"
 "$CADIUS" DELETEFILE "$OUT/test.hdv" $VOL/SYSTEM/Start >/dev/null
 "$CADIUS" ADDFILE "$OUT/test.hdv" $VOL/SYSTEM "$OUT/Start#B30000" >/dev/null
-for f in "$SRC"/*#000000; do
+for f in "$SRC"/*#*; do
+    case "$f" in */SpaceHarrier#*|*/Finder.*) continue ;; esac  # Start / Finder files
     "$CADIUS" ADDFILE "$OUT/test.hdv" $VOL "$f" >/dev/null
 done
 # Subfolders (PIC, PIC2, DRAGON, MUS): create each, then add its files one by

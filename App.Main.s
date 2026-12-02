@@ -120,7 +120,9 @@ Taille          equ  16
             lda    #0                ; clear level magic: if LEVELS/L1.LVL is
             stal   LEVEL_BASE        ; missing, InitLevel sees no level and
             stal   LEVEL_BASE+2      ; runs the blank slate
+            stal   FONT_BASE         ; no FONT.BIN: DrawText draws nothing
             jsr    LoadAssets
+            jsr    FontCheck         ; FONT.BIN there? (text is optional)
 
             sep    #$20
             lda    #$02              ; border 2 = checkerboard gen
@@ -435,6 +437,7 @@ _DrawMan    equ    *-3                ; points to the 3-byte JSL operand
             rep    #$30
             inc    AnimClock          ; sprite animations (every frame)
             jsr    UpdateFPS          ; debug FPS readout (F toggles)
+            jsr    UpdateBanner       ; level-start text (BannerText)
             jsr    WaitVBL            ; sync before revealing new frame
             sep    #$20
             lda    #$00
@@ -639,6 +642,17 @@ DoQuit      jsr    SHR_Off
 ; =====================================================================
 FPS_WINDOW  equ    120               ; ticks per measurement (2 s)
 FPS_ROW     equ    3
+; Text (DrawText): FONT.BIN from tools/font.py, 64 glyphs of 8x8 pixels
+FONT_BASE   equ    $40F000          ; bank $40, after the mountain data
+FONT_HDR    equ    4                ; 'FN', first char, count
+BANNER_ROW  equ    40               ; level-start text: top line's screen row (sky)
+BANNER_LEN  equ    28               ; top line's characters (the longest)
+BANNER_COL  equ    64-BANNER_LEN*2  ; byte column: centred in the play area
+BANNER_OFF  equ    BANNER_ROW*160+BANNER_COL
+BANNER2_LEN equ    10               ; second line, 4 rows below the first line's cells
+BANNER2_ROW equ    BANNER_ROW+12
+BANNER2_OFF equ    BANNER2_ROW*160+64-BANNER2_LEN*2
+BANNER_FRAMES equ  90               ; about 3 seconds
 FPS_COL     equ    4
 FPS_OFFSET  equ    FPS_ROW*160+FPS_COL ; screen row 3, byte column 4
 
@@ -721,6 +735,157 @@ UpdateFPS
             bcc    :ufRts
             sta    SkyR
 :ufRts      rts
+
+; UpdateBanner — while BannerTimer runs, draw the two banner lines every frame
+; (objects may have been drawn over it); when it runs out, erase it to sky
+; colour 0. Either way its cells are marked for copying to the screen.
+UpdateBanner
+            lda    BannerTimer
+            BEQL   :ubRts
+            dec
+            sta    BannerTimer
+            beq    :ubErase
+            lda    #$FFFF           ; colour 15 (white)
+            sta    _txCol
+            bra    :ubDraw
+:ubErase    stz    _txCol
+            lda    #1
+            sta    _txErase         ; blank whole cells
+:ubDraw     ldx    #BANNER_OFF
+            ldy    #BannerText
+            jsr    DrawText
+            ldx    #BANNER2_OFF
+            ldy    #BannerText2
+            jsr    DrawText
+            stz    _txErase
+:ubDirty    lda    #BANNER_ROW      ; make sure its cells get copied
+            cmp    DirtyTop
+            bcs    :ubTop
+            sta    DirtyTop
+:ubTop      lda    #BANNER_COL
+            cmp    SkyL
+            bcs    :ubL
+            sta    SkyL
+:ubL        lda    #BANNER_COL+BANNER_LEN*4
+            cmp    SkyR
+            bcc    :ubRts
+            sta    SkyR
+:ubRts      rts
+
+; DrawText — draw the zero-terminated string at Y (data bank) at screen
+; byte offset X (from $2000 in the shadow buffer): 8x8 cells, 4 bytes
+; (8 pixels) per character, colour _txCol (the colour nibble repeated:
+; $FFFF = 15). Only the glyph's ink pixels change, so it draws over
+; whatever is there; with _txErase set, every pixel of each cell gets
+; _txCol instead. Lowercase draws as uppercase. Characters outside 32-95,
+; or all of them when FONT.BIN didn't load, leave the cell as it was.
+DrawText
+            stx    _txScr
+:dtChar     lda    0,y
+            and    #$00FF
+            BEQL   :dtDone
+            iny
+            phy
+            ldx    _txErase
+            bne    :dtBlank
+            ldx    FontOk
+            BEQL   :dtNext          ; no font loaded
+            cmp    #'a'
+            bcc    :dtUp
+            cmp    #'z'+1
+            bcs    :dtUp
+            sec
+            sbc    #$20             ; lowercase -> uppercase
+:dtUp       sec
+            sbc    #32              ; first character in the font
+            cmp    #64
+            BCSL   :dtNext          ; not in the font
+            asl
+            asl
+            asl
+            asl
+            asl                     ; x 32 bytes per glyph
+            tay                     ; Y = glyph offset in FontData
+:dtBlank    ldx    _txScr
+            lda    #8
+            sta    _txRows
+:dtRow      lda    #$FFFF           ; erase: the whole cell
+            ldx    _txErase
+            bne    :dtM0
+            lda    FontData,y
+:dtM0       sta    _txMask
+            ldx    _txScr
+            eor    #$FFFF
+            andl   $012000,x
+            sta    _txTmp
+            lda    _txMask
+            and    _txCol
+            ora    _txTmp
+            stal   $012000,x
+            lda    #$FFFF
+            ldx    _txErase
+            bne    :dtM1
+            lda    FontData+2,y
+:dtM1       sta    _txMask
+            ldx    _txScr
+            eor    #$FFFF
+            andl   $012002,x
+            sta    _txTmp
+            lda    _txMask
+            and    _txCol
+            ora    _txTmp
+            stal   $012002,x
+            iny
+            iny
+            iny
+            iny
+            txa
+            clc
+            adc    #160             ; next screen row
+            sta    _txScr
+            dec    _txRows
+            bne    :dtRow
+            lda    _txScr
+            sec
+            sbc    #160*8           ; back to the cell's top row
+            sta    _txScr
+:dtNext     lda    _txScr
+            clc
+            adc    #4               ; next cell
+            sta    _txScr
+            ply
+            brl    :dtChar
+:dtDone     rts
+
+; FontCheck — if FONT.BIN loaded (its 'FN' magic is there), copy its
+; glyphs to FontData (here in the data bank, so DrawText can index them
+; with Y while X walks the screen) and set FontOk
+FontCheck
+            stz    FontOk
+            ldal   FONT_BASE
+            cmp    #$4E46           ; 'FN'
+            bne    :fcRts
+            ldx    #0
+:fcCopy     ldal   FONT_BASE+FONT_HDR,x
+            sta    FontData,x
+            inx
+            inx
+            cpx    #64*32
+            bcc    :fcCopy
+            inc    FontOk
+:fcRts      rts
+
+BannerText  asc    'WELCOME TO THE FANTASY ZONE!',00
+BannerText2 asc    'GET READY!',00
+BannerTimer da     0
+FontOk      da     0
+_txScr      ds     2
+_txCol      ds     2
+_txMask     ds     2
+_txTmp      ds     2
+_txRows     ds     2
+_txErase    da     0
+FontData    ds     64*32            ; 64 glyphs x 8 rows x 4 bytes
 
 ; BlankFPS — erase the four glyph cells
 BlankFPS
@@ -2257,7 +2422,7 @@ Shape_Action
             jsr    TestEnemyBullet    ; DEBUG: spawn test bullet
             FIN
 
-            ; --- Enemy bullet slots (16-19): timer-based depth ---
+            ; --- Enemy bullet slots (20-27): timer-based depth ---
 EBUL_TICK   equ    4                ; frames between depth decrements (bullet speed:
                                     ; higher = slower; EBulRecip follows it)
             ldx    #EBULLET_START*OBJ_SIZE
@@ -2736,6 +2901,8 @@ CheckFireFrame
 ; file the game runs as a blank slate (no events, no ambient scenery).
 InitLevel
             rep    #$30
+            lda    #BANNER_FRAMES
+            sta    BannerTimer      ; "GET READY" at the start
             stz    EsetOff          ; default enemy set unless the level has one
             stz    SsetOff          ; ...and default scenery set
             lda    #DEFAULT_SPEED
@@ -4313,7 +4480,7 @@ _esTemp     ds  2
 ; =====================================================================
 SpawnEnemyBullet
             rep    #$30
-            ; Find a free enemy bullet slot (16-19)
+            ; Find a free enemy bullet slot (20-27)
             ldx    #EBULLET_START*OBJ_SIZE
             ldy    #0               ; velocity array index
 :sebFind    lda    ObjArray+S_Profondeur,x
@@ -5606,7 +5773,7 @@ CompileSprites
             ; file, built per level by LoadSets)
 
             ; Ship, robot and trident are no longer built here: enemy
-            ; sprites are per level (LoadSets, enemy slots 92-155).
+            ; sprites are per level (LoadSets, enemy slots 320-447).
             ; TirAnim was never drawn (enemy bullets use Fire) and is gone.
 
             ; --- ROUT3 group: dragon Face (Der was never drawn: gone) ---
@@ -6681,6 +6848,8 @@ AssetTbl
             adrl   _pFIRE
             adrl   LEVEL_BASE      ; LEVELS/L1.LVL (optional; see InitLevel)
             adrl   _pLEVEL
+            adrl   FONT_BASE       ; FONT.BIN (optional: no file, no text)
+            adrl   _pFONT
             adrl   0               ; sentinel
             adrl   0
 
@@ -6727,6 +6896,8 @@ _pFIRE      da    15
             asc   'PIC/EBULLET.SHP'
 _pLEVEL     da    13
             asc   'LEVELS/L1.LVL'
+_pFONT      da    8
+            asc   'FONT.BIN'
 
 ; =====================================================================
 ; Stage Themes — per-stage palette data

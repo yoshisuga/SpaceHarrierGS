@@ -12,9 +12,10 @@ levels/level1.json  --levelc.py-->  build/L1.LVL  --build.sh-->  /s/LEVELS/L1.LV
 
 ## At a glance
 
-There is no visual level editor yet: you edit the JSON and check it with
-the test tools. (The old `tools/level_editor.py`, `wave_editor.py` and
-`path_editor.py` predate this format and don't read or write it.)
+You edit the JSON. The web editor (`python3 tools/editor/server.py`,
+docs/editor.md) previews it live as the engine will play it, and the test
+tools check it in MAME. (The old `tools/level_editor.py`, `wave_editor.py`
+and `path_editor.py` predate this format and don't read or write it.)
 
 **Level events** (trigger on distance travelled; paused while the player
 is dead):
@@ -27,6 +28,7 @@ is dead):
 | `theme` | Colour theme (0-4) |
 | `wave` | Enemies on a path: a line (`count`, `interval`, `dx`, `mirror`, `alternate`) or a `formation` (per-member x/altitude offset, delay, mirror) |
 | `boss` | A dragon: head on a path, a contiguous body of up to 7 segments, `health` hits, optional colours (see Bosses) |
+| `wait_boss` | Hold the events after it until the boss is gone |
 | `loop` / `end` | Restart from distance 0 / stop events |
 
 **Enemy paths** (timed in frames): `keys` (x, altitude, depth; straight
@@ -35,8 +37,9 @@ lines between keys, or curves with `smooth`; a key can be a whole
 of them), `open` (trident opens
 up at any depth and can't collide), `shield` (immune to shots; `"closed"` =
 whenever not open), `repeat` (play N times), `loop` (jump back instead of
-ending). Enemy types: any in `sprites/*.json` (`ship`, `robot`, `trident` so
-far); each level loads up to 4 of them (`"enemies"`, see docs/sprites.md).
+ending). Enemy types: any in `sprites/*.json` (`ship`, `robot`, `trident`,
+`hexa`, `drone`...); each level loads up to 4 of them (`"enemies"`) and up
+to 4 scenery types (`"scenery"`), see docs/sprites.md.
 
 **The engine handles**: free-slot allocation (level data never names a
 slot), up to 8 scenery objects, 8 enemies and 8 enemy bullets at once,
@@ -51,8 +54,9 @@ tools/leveltest.sh levels/test_formation.json  # run any level in MAME, checked;
 tools/runtests.sh                              # run every levels/test_*.json
 ```
 
-**Not supported yet**: enemies that react to the player mid-path, conditions ("wait until
-this wave is destroyed"), several levels per game, a visual editor.
+**Not supported yet**: enemies that react to the player mid-path, conditions
+other than `wait_boss` ("wait until this wave is destroyed"), several levels
+per game, editing in the editor (it previews; you edit the JSON).
 
 ## Distance, not frames
 
@@ -439,7 +443,8 @@ sidebar), max 32 KB.
 | 6 | 2 | Initial speed (Z units per frame) |
 | 8 | 2 | Offset of first event |
 | 10 | 2 | Offset of the path table (0 = no paths) |
-| 12 | 4 | Reserved (0) |
+| 12 | 2 | Offset of the enemy set table (0 = default set; docs/sprites.md) |
+| 14 | 2 | Offset of the scenery set table (0 = default set) |
 
 **Events**: `dist` (word, steps), `op` (byte), `len` (byte, total event
 length including these 4 bytes), then parameters. The engine skips an opcode
@@ -455,6 +460,8 @@ it doesn't know by using `len`, so new opcodes don't break older engines.
 | LOOP | $05 | 4 | none |
 | WAVE | $06 | 12 | type, path index, count, interval, dx (signed), flags (bit0 mirror, bit1 alternate), x (signed word) |
 | FORMATION | $07 | 8 + 6n | type, path index, count n, pad, then n x [x (signed word), alt offset (signed byte), delay, mirror, pad] |
+| BOSS | $08 | 14 | see Bosses |
+| WAIT_BOSS | $09 | 4 | none |
 
 **Path table** (at the header's offset): count (word), then one word per
 path giving the path's offset in the file. **Path**: frame count (word),
@@ -489,6 +496,14 @@ tools/runtests.sh
 | `test_shoot` | Player shots: destroyed/survives cases |
 | `test_events` | Timeline frame by frame: distance, SPEED, THEME (palette and ground colours), LOOP, movement, spawn depth |
 | `test_ambient` | Random scenery stays within type mix, spread, altitude, density 0 and slot reserve |
+| `test_wave`, `test_enemies`, `test_formation`, `test_level1_wave1*` | Paths, lines, mirror/alternate, formations; level 1's first wave (and a hit by it) |
+| `test_bullets` | 8 enemy bullets in flight at once |
+| `test_shield`, `test_shoot_enemy` | Tridents can only be shot while open |
+| `test_boss`, `test_boss_chain`, `test_wait_boss` | Dragon shot down, drawn as one piece, and `wait_boss` |
+| `test_enemyset`, `test_scenery`, `test_import`, `test_hexa`, `test_mammoth` | Per-level sprite sets, imported sprites, per-depth animation |
+
+Each run also compares the editor's simulator (`tools/levelsim.py`) with
+the MAME trace frame by frame for levels with `"probe_trace": true`.
 
 Each level stores the steps to screenshot in `"probe_steps"`. Test-only keys
 (all `probe_*`, `check_*`, `expect*`, `why`) are ignored by the compiler.

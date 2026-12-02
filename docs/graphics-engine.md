@@ -45,35 +45,27 @@ tsb    $02          ; same for DP+2
 tsb    $04          ; ...64 TSBs per row × 200 rows
 ```
 
-This is more efficient than loading and storing each byte individually. TSB does the read-modify-write in a single 2-byte instruction. FTA unrolls 64 TSBs per row (covering the 128-byte play area), advances DP to the next row, and repeats for all 200 rows (`TSBScreen`, `App.Main.s:713`).
+This is more efficient than loading and storing each byte individually. TSB does the read-modify-write in a single 2-byte instruction. FTA unrolls 64 TSBs per row (covering the 128-byte play area), advances DP to the next row, and repeats for all 200 rows (`TSBScreen`).
 
 The result: after re-enabling shadowing, the entire frame appears on the display in one burst rather than relying on the hardware's natural (slower) refresh cycle.
 
 ## Memory Map
 
-| Address       | Size   | Contents                              |
-|---------------|--------|---------------------------------------|
-| `$E12000`     | 32 KB  | SHR screen (aux RAM, shadowed)        |
-| `$E19D00`     | 200 B  | Scanline Control Bytes (per-row palette) |
-| `$E19E00`     | 512 B  | 16 palettes × 16 colors × 2 bytes    |
-| `$400000`     | 4 KB   | Mountain backdrop data (2 frames)     |
-| `$410000–42F` | ~128 KB| Shape data (.SHP files)               |
-| `$44F100`     | ~836 B | TABLE_ROUT — JML dispatch table       |
-| `$450000`     | ~64 KB | Compiled checkerboard routine         |
-| `$460000`     | 64 KB  | Compiled clear routine                |
-| `$470000`     | 64 KB  | Compiled Harrier sprite (19 frames)   |
-| `$480000`     | 64 KB  | Compiled mountain routine             |
-| `$490000`     | 64 KB  | ROUT0: Tree+Explo+Tir+Pierre+Ombre   |
-| `$4A0000`     | 64 KB  | ROUT1: Buisson+Ship+TirAnim          |
-| `$4B0000`     | 64 KB  | ROUT2: Trident+Robot                  |
-| `$4C0000`     | 64 KB  | Chiffre (score digits)                |
-| `$4D0000`     | 60 KB  | IMAGE — 8 checkerboard scroll frames  |
-| `$4F0000`     | 64 KB  | ROUT3: Dragon Face+Der               |
-| `$500000`     | 64 KB  | ROUT4: Dragon Mid+Back               |
+| Address       | Contents                              |
+|---------------|---------------------------------------|
+| `$E12000`     | SHR screen (shadowed: drawn at `$012000`, copied to the display) |
+| `$E19D00`     | Scanline Control Bytes (per-row palette) |
+| `$E19E00`     | 16 palettes x 16 colours x 2 bytes    |
+| `$44F100`     | TABLE_ROUT: JML dispatch table, 448 entries |
+| `$450000`-`$480000` | Compiled checkerboard, clear, Harrier, mountain |
+| `$4D0000`     | IMAGE: 8 checkerboard scroll frames   |
+
+The full map, including the per-level sprite slot banks, is in
+[overview.md](overview.md), "Memory Map".
 
 ## Frame Rendering Pipeline
 
-Each frame executes this sequence (`App.Main.s:251–349`):
+Each frame executes this sequence (the game loop in `App.Main.s`):
 
 ### 1. Inhibit SHR Shadowing
 ```asm
@@ -82,7 +74,7 @@ stal   $E1C035
 ```
 The display freezes on the previous frame. All subsequent writes to aux RAM are invisible until shadowing is re-enabled. With shadowing inhibited, there's also zero bus contention from background shadow copies, giving uncontested 2.8 MHz access to the framebuffer.
 
-### 2. Clear Play Area — `ClearScreen` (`App.Main.s:616`)
+### 2. Clear Play Area — `ClearScreen`
 Uses the direct-page trick for fast clears: set DP to `$2000` (SHR base), then 64 `STZ dp` instructions per row. Each STZ is a 1-byte opcode + 1-byte operand = fast 16-bit zero-fill.
 ```asm
 lda    #$2000             ; SHR screen base
@@ -99,11 +91,11 @@ stz    $7E
 ### 3. Set Up Scanline Control Bytes
 Two routines configure per-row palette selection:
 
-- **`SetupDamierSCB`** (`App.Main.s:850`): Below the horizon, alternates between palette 0 and palette 1 to create the perspective checkerboard color banding. Band widths shrink with distance from the horizon, simulating depth.
+- **`SetupDamierSCB`**: Below the horizon, alternates between palette 0 and palette 1 to create the perspective checkerboard color banding. Band widths shrink with distance from the horizon, simulating depth.
 
-- **`SetupSkySCB`** (`App.Main.s:832`): Above the horizon, assigns gradient palettes per row. Colors `$4` and `$E` (which are the checkerboard colors) are overridden to sky blue in palettes 4–15, so sprites using those palette indices blend with the sky.
+- **`SetupSkySCB`**: Above the horizon, assigns gradient palettes per row. Colors `$4` and `$E` (which are the checkerboard colors) are overridden to sky blue in palettes 4–15, so sprites using those palette indices blend with the sky.
 
-### 4. Checkerboard Blit (`App.Main.s:267–288`)
+### 4. Checkerboard Blit
 The compiled `Damier_Rout` blits a pre-rendered checkerboard from the IMAGE buffer. The horizontal scroll position selects one of 8 pre-computed frames:
 ```asm
 lda    Coordonnee_X
@@ -124,10 +116,10 @@ pha / plb
 jsl    Damier_Rout       ; compiled routine reads IMAGE via LDA abs,X
 ```
 
-### 5. Mountain Parallax (`App.Main.s:294–321`)
+### 5. Mountain Parallax
 The mountain scrolls at half the ground speed (parallax). Two pre-rendered frames in `Decor_Mountain` provide sub-pixel scrolling. The compiled `Mountain_Rout` uses `LDA abs,X` from the mountain data bank, with X selecting the scroll offset.
 
-### 6. Depth-Sorted Object Rendering — `Print_Shape` (`App.Main.s:2676`)
+### 6. Depth-Sorted Object Rendering — `Print_Shape`
 All game objects (trees, rocks, enemies, bullets, boss segments) are rendered back-to-front in a single pass from depth 15 down to depth 0. For each depth level, every object at that depth is rendered.
 
 For each object, the shape number is computed data-driven from `ShapeInfo`:
@@ -143,14 +135,14 @@ screen_row = horizon + Decalage_Y[depth] - sprite_height - altitude_offset
 
 Then `Draw_Shape` dispatches to the compiled sprite routine.
 
-### 7. Harrier Sprite (`App.Main.s:326–337`)
+### 7. Harrier Sprite
 The player character is drawn last (always on top) via a self-modifying JSL:
 ```asm
 jsl    TABLE_ROUT+4       ; operand patched at _DrawMan
 ```
 The JSL target is patched each frame to point to the correct animation frame's TABLE_ROUT entry.
 
-### 8. VBL Sync + Shadow Copy (`App.Main.s:339–349`)
+### 8. VBL Sync + Shadow Copy
 ```asm
 jsr    WaitVBL            ; wait for vertical blank
 lda    #$00
@@ -164,7 +156,7 @@ Re-enables shadowing, then uses the TSB trick (see [The TSB Trick](#the-tsb-tric
 
 ### How It Works
 
-At startup, `CompileSprites` (`App.Main.s:3270`) iterates through every shape (checkerboard, mountain, Harrier, trees, rocks, enemies, dragon parts) and calls `Create_Sprite` for each. Create_Sprite reads the shape's pixel data and emits native 65816 instructions into a ROUT bank.
+At startup, `CompileSprites` iterates through the fixed shapes (checkerboard, mountain, Harrier, explosion, shots, dragon parts, enemy bullets) and calls `Create_Sprite` for each; at level start `LoadSets` does the same for the level's enemy and scenery sprites (`CompileOneType`, docs/sprites.md). Create_Sprite reads the shape's pixel data and emits native 65816 instructions into a ROUT bank.
 
 **Input** (24-byte parameter table at DP `$00–$17`):
 ```
@@ -225,7 +217,7 @@ TABLE_ROUT at `$44F100` is an array of 4-byte JML instructions. Each entry is:
 $5C  addr_lo  addr_hi  bank    ; JML to compiled routine
 ```
 
-`Draw_Shape` (`App.Main.s:2995`) patches a JSL instruction to call into the appropriate TABLE_ROUT entry:
+`Draw_Shape` patches a JSL instruction to call into the appropriate TABLE_ROUT entry:
 ```asm
 Draw_Shape
     asl / asl              ; shape# × 4

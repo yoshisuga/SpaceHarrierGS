@@ -33,6 +33,14 @@ add "$SRC/MOUNT"     /s/MOUNT     /s
 add "$SRC/SHAPE.RUN" /s/SHAPE.RUN /s
 add "$SRC/SIDEBAR"   /s/SIDEBAR   /s
 
+# Text font (optional): FONT.BIN from the pixel font in fonts/ (tools/font.py)
+FONT_OTF=$(ls fonts/*/*.otf fonts/*/*.ttf 2>/dev/null | head -1)
+if [ -n "$FONT_OTF" ]; then
+    python3 tools/font.py "$FONT_OTF" --out build/FONT.BIN
+    cp build/FONT.BIN "build/FONT.BIN#060000"
+    add "$(pwd)/build/FONT.BIN#060000" /s/FONT.BIN /s
+fi
+
 # Music
 add "$SRC/MUS/BLUE.WBNK"   /s/MUS/BLUE.WBNK   /s/MUS
 add "$SRC/MUS/BLUE.MONDAY"  /s/MUS/BLUE.MONDAY  /s/MUS

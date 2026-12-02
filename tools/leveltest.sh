@@ -45,7 +45,7 @@ PROBE_SYMS=$(python3 tools/syms.py MAINSEG_Output.txt Decalage_Y Shape_Hauteur S
     PlayerDead Shape_Largeur _dsJSL _Nbr_Shape _Colonne_Shape _screenRow \
     _Exploreur _Profondeur _siFlags _plTmp FireFlag Invincible \
     ScrollSpeed CurrentStage LevelFrac LevelEvt LevelEvtOn AmbDensity EnOpen \
-    BossHealth BossActive)
+    BossHealth BossActive FontOk BannerTimer)
 # Optional test-only Harrier moves: "probe_harrier": [{"step","col","row"}]
 PROBE_HARRIER=$(python3 -c 'import json,sys
 d=json.load(open(sys.argv[1]))
