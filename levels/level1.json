@@ -6,7 +6,8 @@
     "far_cross_then_dive": {
       "keys": [ { "t": 0,  "x": -80, "alt": 255, "depth": 6 },
                 { "t": 40, "x": 66,  "alt": 255, "depth": 6 },
-                { "t": 64, "x": -40, "alt": 0,   "depth": 0 } ],
+                { "t": 60, "x": -12, "alt": 20,  "depth": 0 },
+                { "t": 66, "x": -40, "alt": 0,   "depth": 0 } ],
       "loop": null
     }
   },

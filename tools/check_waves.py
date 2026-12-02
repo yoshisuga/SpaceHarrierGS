@@ -67,6 +67,11 @@ def main():
         expect_flight = json.load(open(sys.argv[3])).get("expect_bullets_in_flight")
     paths, waves = load(lvl)
     frames = [json.loads(l) for l in open(log) if '"type":"frame"' in l]
+    # once the player is hit the game freezes enemies for the death
+    # sequence: only compare paths up to the hit
+    hit = next((json.loads(l) for l in open(log) if '"type":"hit"' in l), None)
+    if hit:
+        frames = [f for f in frames if f["step"] < hit["step"]]
     if not frames:
         sys.exit("no frame trace in the log (set \"probe_trace\": true)")
     fails = []
@@ -192,6 +197,21 @@ def main():
                     if step < before:
                         fails.append(f"  slot {m['slot']} was shot down at step {step}, "
                                      f"before step {before} (it should be shielded)")
+    if len(sys.argv) > 3:
+        # "expect_player_hit": true/false (needs "probe_invincible" off)
+        hit_want = json.load(open(sys.argv[3])).get("expect_player_hit")
+        hits = [json.loads(l) for l in open(sys.argv[2]) if '"type":"hit"' in l]
+        if hits:
+            h = hits[0]
+            near = [f"slot {o['slot']} nature 0x{o['nature']:02X} z {o['z']}"
+                    for o in h["objs"] if 8 <= o["slot"] < 16 and o["z"] < 16]
+            print(f"player hit at step {h['step']} (depth-0 enemies: {', '.join(near) or 'none'})")
+        else:
+            print("player not hit")
+        if hit_want is True and not hits:
+            fails.append("  expected the player to be hit")
+        if hit_want is False and hits:
+            fails.append(f"  player was hit at step {hits[0]['step']}, expected no hit")
     want = sum(1 for n in shooters for _ in shooters[n])
     print(f"enemy bullets: {len(spawned)} spawned at frames {spawned}; "
           f"{want} fire frame(s) reached (8 bullet slots max)")

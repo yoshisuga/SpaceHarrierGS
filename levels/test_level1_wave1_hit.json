@@ -1,0 +1,65 @@
+{
+  "name": "Level 1 wave 1: a Harrier in the lower left is hit by the ships at depth 0",
+  "theme": 0,
+  "speed": 16,
+  "paths": {
+    "far_cross_then_dive": {
+      "keys": [
+        {
+          "t": 0,
+          "x": -80,
+          "alt": 255,
+          "depth": 6
+        },
+        {
+          "t": 40,
+          "x": 66,
+          "alt": 255,
+          "depth": 6
+        },
+        {
+          "t": 60,
+          "x": -12,
+          "alt": 20,
+          "depth": 0
+        },
+        {
+          "t": 66,
+          "x": -40,
+          "alt": 0,
+          "depth": 0
+        }
+      ],
+      "loop": null
+    }
+  },
+  "events": [
+    {
+      "dist": 3,
+      "op": "wave",
+      "type": "ship",
+      "path": "far_cross_then_dive",
+      "count": 6,
+      "interval": 5
+    },
+    {
+      "dist": 110,
+      "op": "loop"
+    }
+  ],
+  "probe_steps": [
+    1
+  ],
+  "probe_trace": true,
+  "probe_frames": 110,
+  "probe_invincible": false,
+  "check_waves": true,
+  "expect_player_hit": true,
+  "probe_harrier": [
+    {
+      "step": 0,
+      "col": 14,
+      "row": 140
+    }
+  ]
+}
