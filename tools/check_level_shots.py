@@ -58,6 +58,18 @@ def s16(v):
     return v - 0x10000 if v & 0x8000 else v
 
 
+def scale4(obj, decal):
+    """Print_Shape's perspective factor x4: enemy slots (8-15) whose z
+    agrees with their depth are smooth between depths (DecZ4), the rest
+    use the whole depth."""
+    d, z, slot = obj["depth"], obj.get("z"), obj.get("slot", 0)
+    if z is not None and 8 <= slot < 16 and z >> 4 == d:
+        a = decal[min(d, 15)]
+        b = decal[d + 1] if d < 15 else a
+        return int(4 * (a + (b - a) * (z & 15) / 16) + 0.5)
+    return 4 * decal[d]
+
+
 def expected_box(obj, shot, decal, frames, hauteur):
     """Mirror of Print_Shape. Returns dict or None if the engine skips it."""
     name, base, ndepth, label = SCENERY[obj["nature"]]
@@ -67,18 +79,18 @@ def expected_box(obj, shot, decal, frames, hauteur):
     else:
         dclamp = min(depth, ndepth - 1)
     shape = base + dclamp
-    scale = decal[depth]
+    d4 = scale4(obj, decal)
     delta = s16((obj["hori"] - shot["cx"]) & 0xFFFF)
-    proj = min(abs(delta), 255) * scale // 16
+    proj = min(abs(delta), 255) * d4 >> 6
     _, nlgn, ncol = frames[label][dclamp]
     # x is the object's centre: left edge = projected point - width/2
     col = (-proj if delta < 0 else proj) + 0x40 - (ncol >> 1)
     if not (col >= -32 and col < 0x80):
         return None
     alt = obj["alt"] & 0xFF
-    ascale = max(scale, 12) if obj["nature"] in FLY else scale
-    altoff = (alt * ascale) >> 5 if alt else 0
-    row = (shot["ligne"] + scale - hauteur[shape] - altoff) & 0xFF
+    ascale = max(d4, 48) if obj["nature"] in FLY else d4
+    altoff = (alt * ascale) >> 7 if alt else 0
+    row = (shot["ligne"] + (d4 >> 2) - hauteur[shape] - altoff) & 0xFF
     if row >= 200:
         return None
     return {"name": name, "shape": shape, "col": col, "row": row,
@@ -98,12 +110,12 @@ def aux_box(obj, shot, decal, frames, hauteur):
         idx = min(depth, n - 1)
     shape = base + idx
     _, nlgn, ncol = frames[label][idx]
-    scale = decal[depth]
+    d4 = scale4(obj, decal)
     delta = s16((obj["hori"] - shot["cx"]) & 0xFFFF)
-    proj = min(abs(delta), 255) * scale // 16
+    proj = min(abs(delta), 255) * d4 >> 6
     col = (-proj if delta < 0 else proj) + 0x40 - (ncol >> 1)
     alt = obj["alt"] & 0xFF
-    row = (shot["ligne"] + scale - hauteur[shape] - ((alt * scale) >> 5)) & 0xFF
+    row = (shot["ligne"] + (d4 >> 2) - hauteur[shape] - ((alt * d4) >> 7)) & 0xFF
     if row >= 200:
         return None
     b = to_snap(col, row, max(ncol, 16), max(nlgn, 16))   # generous: rotations vary

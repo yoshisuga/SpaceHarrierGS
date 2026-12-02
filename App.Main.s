@@ -4751,8 +4751,41 @@ Print_Shape
             adc    _siBase
             sta    _Nbr_Shape
 
-:psProject  ; === Horizontal projection ===
-            ; screen_col = |delta| * Decalage_Y[depth] / 16, signed, + $40
+:psProject  ; === Perspective factor (x4) ===
+            ; Enemy slots whose Z agrees with their depth use Z (smooth
+            ; between depths); everything else uses the whole depth, which
+            ; gives exactly the old Decalage_Y projection.
+            lda    _Profondeur
+            asl
+            asl
+            asl
+            asl                    ; whole-depth Z
+            cpx    #ENEMY_START*OBJ_SIZE
+            bcc    :psZok
+            cpx    #BULLET_START*OBJ_SIZE
+            bcs    :psZok
+            lda    ObjZ,x
+            lsr
+            lsr
+            lsr
+            lsr
+            cmp    _Profondeur
+            beq    :psZfine
+            lda    _Profondeur
+            asl
+            asl
+            asl
+            asl
+            bra    :psZok
+:psZfine    lda    ObjZ,x
+:psZok      and    #$00FF
+            tay
+            lda    DecZ4,y
+            and    #$00FF
+            sta    _dec4
+
+            ; === Horizontal projection ===
+            ; screen_col = |delta| * dec4 / 64, signed, + $40
             lda    ObjArray+S_Coor_Hori,x
             sec
             sbc    Coordonnee_X    ; signed delta
@@ -4762,17 +4795,15 @@ Print_Shape
             bcc    :psOkV
             lda    #$FF            ; clamp to 255
 :psOkV      sep    #$30
-            pha                    ; save 8-bit distance
-            ldx    _Profondeur
-            lda    Decalage_Y,x    ; perspective factor for this depth
-            tay
-            pla
+            ldy    _dec4           ; perspective factor x4
             jsr    MULTI           ; A(8) × Y(8) → A(16)
             mx     %00            ; tell assembler: MULTI returns in 16-bit mode
             lsr
             lsr
             lsr
-            lsr                    ; /16
+            lsr
+            lsr
+            lsr                    ; /64
             ldx    _horiDelta      ; test sign of original delta
             bpl    :psPos
             eor    #$FFFF
@@ -4808,16 +4839,14 @@ Print_Shape
             beq    :zeroAlt
             sep    #$30
             pha                    ; 8-bit altitude
-            ldx    _Profondeur
-            lda    Decalage_Y,x
-            tay                    ; Y = perspective scale
-            ; OF_FLY types get a scale floor of 12 (prevents horizon crush)
+            ldy    _dec4           ; Y = perspective scale x4
+            ; OF_FLY types get a scale floor of 12 (x4 = 48; prevents horizon crush)
             lda    _siFlags
             and    #OF_FLY
             beq    :altScaleOk
-            cpy    #12
+            cpy    #48
             bcs    :altScaleOk
-            ldy    #12
+            ldy    #48
 :altScaleOk pla
             jsr    MULTI          ; A(8) × Y(8) → A(16)
             mx     %00
@@ -4825,7 +4854,9 @@ Print_Shape
             lsr
             lsr
             lsr
-            lsr                    ; /32
+            lsr
+            lsr
+            lsr                    ; /128
             bra    :storeAlt
 :zeroAlt    lda    #0
 :storeAlt   sta    _altOffset
@@ -4833,8 +4864,9 @@ Print_Shape
             ; === Vertical projection ===
             ; row = Ligne_Damier + Decalage_Y[depth] - Shape_Hauteur[shape] - altOffset
             sep    #$30            ; 8-bit A,X,Y
-            ldx    _Profondeur
-            lda    Decalage_Y,x    ; rows below horizon for this depth
+            lda    _dec4           ; rows below horizon for this depth (x4)
+            lsr
+            lsr
             clc
             adc    Ligne_Damier    ; absolute screen row (bottom of shape)
             ldx    _Nbr_Shape
@@ -5047,22 +5079,22 @@ _dsJSL      jsl    TABLE_ROUT      ; operand patched above
 ; Output: A = 16-bit product (returns in REP #$30 mode)
 ; Ported from FTA's SPACE.S
 ; =====================================================================
-; Simple loop multiply: A(8) × Y(8) → A(16)
-; Y is the scale factor (1-40 max), used as loop count
+; Shift-and-add multiply: A(8) × Y(8) → A(16), at most 8 steps
+; (keeps Y; clobbers X)
 MULTI       rep    #$30
-            and    #$00FF         ; A = distance (0-255), zero-extend
-            sta    _PROD          ; save as addend
+            and    #$00FF         ; A = factor 1, zero-extend
+            sta    _PROD          ; shifted left each step
             tya
-            and    #$00FF         ; A = scale (1-40), zero-extend
-            beq    :mulZero
-            tax                   ; X = loop count
+            and    #$00FF
+            sta    _MULB          ; factor 2, shifted right each step
             lda    #0
-:mulLoop    clc
+:mulLoop    lsr    _MULB
+            bcc    :mulSkip
+            clc
             adc    _PROD
-            dex
+:mulSkip    asl    _PROD
+            ldx    _MULB
             bne    :mulLoop
-            rts
-:mulZero    lda    #0
             rts
 
 ; =====================================================================
@@ -5082,6 +5114,8 @@ RandSeed    da     $3ACE          ; initial seed (non-zero)
 _NB1        ds     1
 _NB2        ds     1
 _PROD       ds     2
+_MULB       ds     2
+_dec4       ds     2
 
 ; Object system variables
 _Profondeur ds     2
@@ -6889,6 +6923,30 @@ RecipTable  dfb    0                ; depth 0: unused
             dfb    17               ; depth 15: 256/15
 
 ; =====================================================================
+
+; DecZ4[z] = 4 x the perspective factor at z (1/16 depth steps), linear
+; between Decalage_Y[z>>4] and the next depth: enemies on paths slide
+; smoothly between depths instead of jumping at each whole depth (at
+; z = depth*16 it is exactly 4 x Decalage_Y[depth]). Generated; see
+; tools/levelc.py dec4().
+DecZ4
+            hex    E0DDDAD7D4D1CECBC8C5C2BFBCB9B6B3
+            hex    B0AEABA9A6A4A19F9C9A979592908D8B
+            hex    8887858482817F7E7C7B797876757372
+            hex    706F6D6C6A696766646361605E5D5B5A
+            hex    5857565554535251504F4E4D4C4B4A49
+            hex    4847474645444443424141403F3E3E3D
+            hex    3C3B3B3A393838373635353433323231
+            hex    30302F2F2E2E2D2D2C2C2B2B2A2A2929
+            hex    28282727262625252424232322222121
+            hex    20201F1F1E1E1D1D1C1C1B1B1A1A1919
+            hex    18181817171717161616161515151514
+            hex    14141413131313121212121111111110
+            hex    1010100F0F0F0F0E0E0E0E0D0D0D0D0C
+            hex    0C0C0C0B0B0B0B0A0A0A0A0909090908
+            hex    08080807070707060606060505050504
+            hex    04040404040404040404040404040404
+
 ; Decalage_Y — perspective scaling per depth level (FTA's SPACE.S)
 ; Index by depth (0=near, 15=far). Value = rows below horizon.
 ; =====================================================================

@@ -164,7 +164,7 @@ defined once at the top level of the JSON and used by `wave` events.
   round seamlessly). The compiler stores one position per frame either
   way, so smooth paths cost nothing in the game. `x` is relative to the camera (like scenery) plus the member's
   offset, from -128 to 127. `alt` is 0-255. `depth` is 0 (at the player)
-  to 15 (the horizon) and can be fractional (`z = depth * 16`).
+  to 15 (the horizon) and can be fractional (`z = depth * 16`): enemies are drawn at their exact in-between depth, so they slide smoothly instead of jumping at each whole depth (only the sprite size steps).
 - **`fire`** lists the path frames on which the enemy fires one bullet
   aimed at the Harrier (the enemy-bullet system: the player shot spun and
   scaled by `tools/make_ebullet.py`, spinning at depths 0-5; at most 8 in

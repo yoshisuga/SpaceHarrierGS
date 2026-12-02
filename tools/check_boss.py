@@ -70,11 +70,11 @@ def sprite_box(o, shot, natures):
     sizes = {HEAD: levelc.HEAD_SZ, BODY: levelc.BODY_SZ, BODY_B: levelc.BACK_SZ}[o["nature"]]
     d = o["depth"]
     w, h = sizes[min(d, len(sizes) - 1)]
-    dec = levelc.DECALAGE[d]
+    d4 = levelc.enemy_dec4(o["slot"], d, o.get("z", d * 16))
     dx = s16((o["hori"] - shot["cx"]) & 0xFFFF)
-    proj = min(abs(dx), 255) * dec // 16
+    proj = min(abs(dx), 255) * d4 >> 6
     col = (-proj if dx < 0 else proj) + 64 - (w // 2 >> 1)
-    row = (shot["ligne"] + dec - h - (((o["alt"] & 0xFF) * dec) >> 5)) & 0xFF
+    row = (shot["ligne"] + (d4 >> 2) - h - (((o["alt"] & 0xFF) * d4) >> 7)) & 0xFF
     x0, y0 = 32 + 4 * col, 16 + row
     return [x0, y0, x0 + 2 * w, y0 + h]
 

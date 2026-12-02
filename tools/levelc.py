@@ -44,6 +44,24 @@ MAX_BOSS_SEGMENTS = 7      # head + body share the 8 enemy slots
 
 # Perspective and sprite sizes, for placing boss body segments on screen
 DECALAGE = [56, 44, 34, 28, 22, 18, 15, 12, 10, 8, 6, 5, 4, 3, 2, 1]
+
+
+def dec4(z):
+    """Engine's DecZ4[z]: 4 x the perspective factor at z (1/16 depth),
+    linear between whole depths; 4 x DECALAGE[d] at z = d*16. Enemies on
+    paths and boss parts are projected with it (smooth between depths)."""
+    d = min(z >> 4, 15)
+    a = DECALAGE[d]
+    b = DECALAGE[d + 1] if d < 15 else a
+    return int(4 * (a + (b - a) * (z & 15) / 16) + 0.5)
+
+
+def enemy_dec4(slot, depth, z):
+    """Print_Shape's scale (x4) for an object: enemy slots (8-15) whose z
+    agrees with their depth use z, everything else the whole depth."""
+    if 8 <= slot < 16 and z >> 4 == depth:
+        return dec4(z)
+    return 4 * DECALAGE[depth]
 HORIZON = 138
 ASPECT = 1.2               # SHR pixels are ~1.2x taller than wide
 
@@ -356,14 +374,14 @@ def quantize(pt):
 
 def screen_pos(pt, height=0):
     """On-screen ground point (pixels, rows * ASPECT) of pt, projected
-    exactly as Print_Shape does: whole-number depth (z >> 4), whole x and
-    alt, integer maths. `height` lifts it to a sprite's centre."""
+    exactly as Print_Shape does for an enemy: perspective from z (smooth
+    between depths, dec4), whole x and alt, integer maths. `height` lifts
+    it to a sprite's centre."""
     x, alt, z = quantize(pt)
-    d = min(z >> 4, 15)
-    dec = DECALAGE[d]
-    proj = min(abs(x), 255) * dec // 16
+    d4 = dec4(z)
+    proj = min(abs(x), 255) * d4 >> 6
     px = (64 + (proj if x >= 0 else -proj)) * 2
-    py = (HORIZON + dec - ((alt * dec) >> 5) - height / 2) * ASPECT
+    py = (HORIZON + (d4 >> 2) - ((alt * d4) >> 7) - height / 2) * ASPECT
     return px, py
 
 
