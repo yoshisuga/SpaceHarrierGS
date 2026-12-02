@@ -1,0 +1,947 @@
+{
+ "name": "Showcase: trees and rocks, towers and a gate, mammoths, ships, a fast hexa ring, theme change, forest and city backdrops, text, dragon boss",
+ "theme": 0,
+ "backdrop": "mountains",
+ "speed": 16,
+ "enemies": [
+  "ship",
+  "hexa"
+ ],
+ "scenery": [
+  "tree",
+  "rock",
+  "tower",
+  "mammoth"
+ ],
+ "editor_frames": 1565,
+ "probe_steps": [
+  1,
+  170,
+  320,
+  363,
+  393,
+  423,
+  453,
+  540,
+  590,
+  705,
+  820,
+  910,
+  1125,
+  1205
+ ],
+ "probe_trace": true,
+ "probe_frames": 1225,
+ "probe_invincible": true,
+ "paths": {
+  "cross_and_dive": {
+   "keys": [
+    {
+     "t": 0,
+     "x": -80,
+     "alt": 255,
+     "depth": 6
+    },
+    {
+     "t": 40,
+     "x": 66,
+     "alt": 255,
+     "depth": 6
+    },
+    {
+     "t": 60,
+     "x": -12,
+     "alt": 20,
+     "depth": 0
+    },
+    {
+     "t": 66,
+     "x": -40,
+     "alt": 0,
+     "depth": 0
+    }
+   ],
+   "loop": null
+  },
+  "swoop": {
+   "smooth": true,
+   "keys": [
+    {
+     "t": 0,
+     "x": 50,
+     "alt": 60,
+     "depth": 12
+    },
+    {
+     "t": 24,
+     "x": 10,
+     "alt": 90,
+     "depth": 5
+    },
+    {
+     "t": 40,
+     "x": -40,
+     "alt": 130,
+     "depth": 3
+    },
+    {
+     "t": 56,
+     "x": -10,
+     "alt": 200,
+     "depth": 8
+    },
+    {
+     "t": 70,
+     "x": 40,
+     "alt": 240,
+     "depth": 14
+    }
+   ],
+   "loop": null
+  },
+  "hexa_ring": {
+   "keys": [
+    {
+     "t": 0,
+     "x": 7,
+     "alt": 86,
+     "depth": 11.0
+    },
+    {
+     "t": 4,
+     "x": 7,
+     "alt": 99,
+     "depth": 10.2
+    },
+    {
+     "t": 8,
+     "x": 3,
+     "alt": 112,
+     "depth": 9.4
+    },
+    {
+     "t": 12,
+     "x": -4,
+     "alt": 116,
+     "depth": 8.6
+    },
+    {
+     "t": 16,
+     "x": -11,
+     "alt": 107,
+     "depth": 7.8
+    },
+    {
+     "t": 20,
+     "x": -16,
+     "alt": 86,
+     "depth": 7.0
+    },
+    {
+     "t": 24,
+     "x": -14,
+     "alt": 60,
+     "depth": 6.2
+    },
+    {
+     "t": 28,
+     "x": -6,
+     "alt": 39,
+     "depth": 5.4
+    },
+    {
+     "t": 32,
+     "x": 6,
+     "alt": 35,
+     "depth": 4.6
+    },
+    {
+     "t": 36,
+     "x": 18,
+     "alt": 52,
+     "depth": 3.8
+    },
+    {
+     "t": 40,
+     "x": 24,
+     "alt": 86,
+     "depth": 3.0
+    },
+    {
+     "t": 44,
+     "x": 19,
+     "alt": 122,
+     "depth": 3.0
+    },
+    {
+     "t": 48,
+     "x": 7,
+     "alt": 145,
+     "depth": 3.0
+    },
+    {
+     "t": 52,
+     "x": -7,
+     "alt": 145,
+     "depth": 3.0
+    },
+    {
+     "t": 56,
+     "x": -19,
+     "alt": 122,
+     "depth": 3.0
+    },
+    {
+     "t": 60,
+     "x": -24,
+     "alt": 86,
+     "depth": 3.0
+    },
+    {
+     "t": 64,
+     "x": -19,
+     "alt": 50,
+     "depth": 3.0
+    },
+    {
+     "t": 68,
+     "x": -7,
+     "alt": 27,
+     "depth": 3.0
+    },
+    {
+     "t": 72,
+     "x": 7,
+     "alt": 27,
+     "depth": 3.0
+    },
+    {
+     "t": 76,
+     "x": 19,
+     "alt": 50,
+     "depth": 3.0
+    },
+    {
+     "t": 80,
+     "x": 24,
+     "alt": 86,
+     "depth": 3.0
+    },
+    {
+     "t": 84,
+     "x": 19,
+     "alt": 122,
+     "depth": 3.0
+    },
+    {
+     "t": 88,
+     "x": 7,
+     "alt": 145,
+     "depth": 3.0
+    },
+    {
+     "t": 92,
+     "x": -7,
+     "alt": 145,
+     "depth": 3.0
+    },
+    {
+     "t": 96,
+     "x": -19,
+     "alt": 122,
+     "depth": 3.0
+    },
+    {
+     "t": 100,
+     "x": -24,
+     "alt": 86,
+     "depth": 3.0
+    },
+    {
+     "t": 104,
+     "x": -19,
+     "alt": 50,
+     "depth": 3.0
+    },
+    {
+     "t": 108,
+     "x": -7,
+     "alt": 27,
+     "depth": 3.0
+    },
+    {
+     "t": 112,
+     "x": 7,
+     "alt": 27,
+     "depth": 3.0
+    },
+    {
+     "t": 116,
+     "x": 19,
+     "alt": 50,
+     "depth": 3.0
+    },
+    {
+     "t": 120,
+     "x": 24,
+     "alt": 86,
+     "depth": 3.0
+    },
+    {
+     "t": 124,
+     "x": 19,
+     "alt": 112,
+     "depth": 3.31
+    },
+    {
+     "t": 128,
+     "x": 7,
+     "alt": 122,
+     "depth": 3.99
+    },
+    {
+     "t": 132,
+     "x": -7,
+     "alt": 111,
+     "depth": 4.48
+    },
+    {
+     "t": 136,
+     "x": -19,
+     "alt": 82,
+     "depth": 4.22
+    },
+    {
+     "t": 140,
+     "x": -24,
+     "alt": 45,
+     "depth": 3.0
+    },
+    {
+     "t": 144,
+     "x": -19,
+     "alt": 19,
+     "depth": 1.47
+    },
+    {
+     "t": 148,
+     "x": -7,
+     "alt": 4,
+     "depth": 0.53
+    },
+    {
+     "t": 152,
+     "x": 7,
+     "alt": 4,
+     "depth": 0.53
+    },
+    {
+     "t": 156,
+     "x": 19,
+     "alt": 19,
+     "depth": 1.47
+    },
+    {
+     "t": 160,
+     "x": 24,
+     "alt": 45,
+     "depth": 3.0
+    },
+    {
+     "t": 164,
+     "x": 19,
+     "alt": 71,
+     "depth": 4.53
+    },
+    {
+     "t": 168,
+     "x": 7,
+     "alt": 88,
+     "depth": 5.47
+    },
+    {
+     "t": 172,
+     "x": -7,
+     "alt": 88,
+     "depth": 5.47
+    },
+    {
+     "t": 176,
+     "x": -19,
+     "alt": 71,
+     "depth": 4.53
+    },
+    {
+     "t": 180,
+     "x": -24,
+     "alt": 45,
+     "depth": 3.0
+    },
+    {
+     "t": 184,
+     "x": -19,
+     "alt": 19,
+     "depth": 1.47
+    },
+    {
+     "t": 188,
+     "x": -7,
+     "alt": 4,
+     "depth": 0.53
+    },
+    {
+     "t": 192,
+     "x": 7,
+     "alt": 4,
+     "depth": 0.53
+    },
+    {
+     "t": 196,
+     "x": 19,
+     "alt": 19,
+     "depth": 1.47
+    },
+    {
+     "t": 200,
+     "x": 24,
+     "alt": 45,
+     "depth": 3.0
+    },
+    {
+     "t": 204,
+     "x": 19,
+     "alt": 71,
+     "depth": 4.53
+    },
+    {
+     "t": 208,
+     "x": 7,
+     "alt": 88,
+     "depth": 5.47
+    },
+    {
+     "t": 212,
+     "x": -7,
+     "alt": 88,
+     "depth": 5.47
+    },
+    {
+     "t": 216,
+     "x": -19,
+     "alt": 71,
+     "depth": 4.53
+    },
+    {
+     "t": 220,
+     "x": -24,
+     "alt": 45,
+     "depth": 3.0
+    },
+    {
+     "t": 224,
+     "x": -19,
+     "alt": 25,
+     "depth": 1.78
+    },
+    {
+     "t": 228,
+     "x": -7,
+     "alt": 12,
+     "depth": 1.52
+    },
+    {
+     "t": 232,
+     "x": 7,
+     "alt": 17,
+     "depth": 2.01
+    },
+    {
+     "t": 236,
+     "x": 19,
+     "alt": 43,
+     "depth": 2.69
+    },
+    {
+     "t": 240,
+     "x": 24,
+     "alt": 86,
+     "depth": 3.0
+    },
+    {
+     "t": 244,
+     "x": 22,
+     "alt": 126,
+     "depth": 3.8
+    },
+    {
+     "t": 248,
+     "x": 10,
+     "alt": 157,
+     "depth": 4.6
+    },
+    {
+     "t": 252,
+     "x": -11,
+     "alt": 163,
+     "depth": 5.4
+    },
+    {
+     "t": 256,
+     "x": -31,
+     "alt": 137,
+     "depth": 6.2
+    },
+    {
+     "t": 260,
+     "x": -42,
+     "alt": 86,
+     "depth": 7.0
+    },
+    {
+     "t": 264,
+     "x": -37,
+     "alt": 28,
+     "depth": 7.8
+    },
+    {
+     "t": 268,
+     "x": -15,
+     "alt": 4,
+     "depth": 8.6
+    },
+    {
+     "t": 272,
+     "x": 16,
+     "alt": 4,
+     "depth": 9.4
+    },
+    {
+     "t": 276,
+     "x": 46,
+     "alt": 17,
+     "depth": 10.2
+    },
+    {
+     "t": 280,
+     "x": 60,
+     "alt": 86,
+     "depth": 11.0
+    }
+   ],
+   "smooth": true,
+   "open": [
+    [
+     148,
+     155
+    ],
+    [
+     188,
+     195
+    ]
+   ],
+   "loop": null
+  },
+  "dragon_eight3": {
+   "smooth": true,
+   "keys": [
+    {
+     "t": 0,
+     "x": 60,
+     "alt": 110,
+     "depth": 12
+    },
+    {
+     "t": 16,
+     "figure8": {
+      "far": 10,
+      "alt_far": 95,
+      "near_width": 0,
+      "near_linger": 0.4,
+      "period": 110,
+      "width": 20,
+      "near": 0,
+      "alt_near": 50
+     }
+    },
+    {
+     "t": 126,
+     "figure8": {
+      "far": 10,
+      "alt_far": 95,
+      "near_width": 0,
+      "near_linger": 0.4,
+      "period": 96,
+      "width": 26,
+      "near": 0,
+      "alt_near": 45,
+      "flip": true,
+      "dive_x": -10
+     }
+    },
+    {
+     "t": 222,
+     "figure8": {
+      "far": 10,
+      "alt_far": 95,
+      "near_width": 0,
+      "near_linger": 0.4,
+      "period": 124,
+      "width": 14,
+      "near": 2,
+      "alt_near": 60,
+      "dive_x": 10
+     }
+    }
+   ],
+   "loop": 16,
+   "bursts": [
+    {
+     "t": 38,
+     "count": 4,
+     "every": 3
+    },
+    {
+     "t": 145,
+     "count": 4,
+     "every": 3
+    },
+    {
+     "t": 247,
+     "count": 4,
+     "every": 3
+    }
+   ]
+  }
+ },
+ "events": [
+  {
+   "dist": 100,
+   "op": "ambient",
+   "density": 18,
+   "spread": 100,
+   "mix": [
+    {
+     "type": "tree",
+     "weight": 3
+    },
+    {
+     "type": "rock",
+     "weight": 2,
+     "alt": [
+      70,
+      160
+     ]
+    }
+   ]
+  },
+  {
+   "dist": 140,
+   "op": "wave",
+   "type": "ship",
+   "path": "cross_and_dive",
+   "count": 6,
+   "interval": 5
+  },
+  {
+   "dist": 260,
+   "op": "ambient",
+   "density": 22,
+   "spread": 110,
+   "mix": [
+    {
+     "type": "tower",
+     "weight": 2
+    },
+    {
+     "type": "tree",
+     "weight": 1
+    },
+    {
+     "type": "rock",
+     "weight": 1,
+     "alt": [
+      70,
+      160
+     ]
+    }
+   ]
+  },
+  {
+   "dist": 320,
+   "op": "ambient",
+   "density": 0
+  },
+  {
+   "dist": 350,
+   "op": "place",
+   "type": "tower",
+   "x": -15
+  },
+  {
+   "dist": 350,
+   "op": "place",
+   "type": "tower",
+   "x": 15
+  },
+  {
+   "dist": 350,
+   "op": "place",
+   "type": "tower",
+   "x": 28
+  },
+  {
+   "dist": 380,
+   "op": "place",
+   "type": "tower",
+   "x": -45
+  },
+  {
+   "dist": 380,
+   "op": "place",
+   "type": "tower",
+   "x": -15
+  },
+  {
+   "dist": 380,
+   "op": "place",
+   "type": "tower",
+   "x": -2
+  },
+  {
+   "dist": 410,
+   "op": "place",
+   "type": "tower",
+   "x": 15
+  },
+  {
+   "dist": 410,
+   "op": "place",
+   "type": "tower",
+   "x": 45
+  },
+  {
+   "dist": 410,
+   "op": "place",
+   "type": "tower",
+   "x": 2
+  },
+  {
+   "dist": 440,
+   "op": "place",
+   "type": "tower",
+   "x": -15
+  },
+  {
+   "dist": 440,
+   "op": "place",
+   "type": "tower",
+   "x": 15
+  },
+  {
+   "dist": 440,
+   "op": "place",
+   "type": "tower",
+   "x": -28
+  },
+  {
+   "dist": 470,
+   "op": "place",
+   "type": "tower",
+   "x": -37
+  },
+  {
+   "dist": 470,
+   "op": "place",
+   "type": "tower",
+   "x": -7
+  },
+  {
+   "dist": 470,
+   "op": "place",
+   "type": "tower",
+   "x": 6
+  },
+  {
+   "dist": 500,
+   "op": "ambient",
+   "density": 20,
+   "spread": 100,
+   "mix": [
+    {
+     "type": "mammoth",
+     "weight": 2
+    },
+    {
+     "type": "tree",
+     "weight": 2
+    },
+    {
+     "type": "rock",
+     "weight": 1,
+     "alt": [
+      70,
+      160
+     ]
+    }
+   ]
+  },
+  {
+   "dist": 520,
+   "op": "place",
+   "type": "mammoth",
+   "x": -34
+  },
+  {
+   "dist": 520,
+   "op": "place",
+   "type": "mammoth",
+   "x": 34
+  },
+  {
+   "dist": 560,
+   "op": "wave",
+   "type": "ship",
+   "path": "swoop",
+   "count": 6,
+   "interval": 4,
+   "alternate": true
+  },
+  {
+   "dist": 600,
+   "op": "place",
+   "type": "mammoth",
+   "x": -20
+  },
+  {
+   "dist": 600,
+   "op": "place",
+   "type": "mammoth",
+   "x": 20
+  },
+  {
+   "dist": 660,
+   "op": "ambient",
+   "density": 8,
+   "spread": 120,
+   "mix": [
+    {
+     "type": "tree",
+     "weight": 1
+    },
+    {
+     "type": "rock",
+     "weight": 1,
+     "alt": [
+      70,
+      160
+     ]
+    }
+   ]
+  },
+  {
+   "dist": 690,
+   "op": "theme",
+   "theme": 2
+  },
+  {
+   "dist": 690,
+   "op": "backdrop",
+   "name": "forest"
+  },
+  {
+   "dist": 690,
+   "op": "text",
+   "text": "Into the forest",
+   "row": 60,
+   "frames": 90
+  },
+  {
+   "dist": 720,
+   "op": "wave",
+   "type": "hexa",
+   "path": "hexa_ring",
+   "count": 8,
+   "interval": 5
+  },
+  {
+   "dist": 1025,
+   "op": "ambient",
+   "density": 6,
+   "spread": 120,
+   "mix": [
+    {
+     "type": "rock",
+     "weight": 1,
+     "alt": [
+      70,
+      160
+     ]
+    }
+   ]
+  },
+  {
+   "dist": 1055,
+   "op": "theme",
+   "theme": 0
+  },
+  {
+   "dist": 1055,
+   "op": "backdrop",
+   "name": "city"
+  },
+  {
+   "dist": 1035,
+   "op": "text",
+   "text": "Warning!",
+   "row": 48,
+   "frames": 60,
+   "colour": 9
+  },
+  {
+   "dist": 1035,
+   "op": "text",
+   "text": "Dragon approaching",
+   "row": 60,
+   "frames": 60
+  },
+  {
+   "dist": 1065,
+   "op": "boss",
+   "type": "dragon",
+   "path": "dragon_eight3",
+   "segments": 5,
+   "health": 16,
+   "x": 0,
+   "damage_palette": [
+    {
+     "5": "093",
+     "C": "0D5",
+     "D": "062"
+    },
+    {
+     "5": "8A1",
+     "C": "BC2",
+     "D": "560"
+    },
+    {
+     "5": "874",
+     "C": "B95",
+     "D": "542"
+    },
+    {
+     "5": "644",
+     "C": "933",
+     "D": "411"
+    }
+   ]
+  },
+  {
+   "dist": 1095,
+   "op": "wait_boss"
+  },
+  {
+   "dist": 1096,
+   "op": "loop"
+  }
+ ]
+}
