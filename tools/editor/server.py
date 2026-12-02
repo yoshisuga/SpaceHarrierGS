@@ -137,6 +137,7 @@ def sprite_info(src):
             info[natures[i]] = {
                 "key": n, "kind": t.get("kind", "enemy"), "frames": layout,
                 "depths": t["depths"], "anim": t["anim_frames"], "anim_speed": t["anim_speed"],
+                "anim_depths": t.get("anim_depths", 0), "type": t,
                 "fly": "fly" in t["flags"], "art": png is not None}
     for nat, key in FIXED.items():
         png, layout = atlas(key)
@@ -160,8 +161,15 @@ def simulate(text):
             si = info.get(o["nature"])
             if not si:
                 continue
-            if si["anim"] and (o["depth"] == 0 or o.get("open")):
-                fi = PINGPONG[(f["n"] >> si["anim_speed"]) & 7]
+            # the engine shifts the frame clock (speed - 1) times
+            pose = PINGPONG[(f["n"] >> max(si["anim_speed"] - 1, 0)) & 7]
+            pd = si.get("anim_depths", 0)
+            if pd:                       # per-depth poses: always animating
+                fi = sprites.still_frame(si["type"], o["depth"])
+                if min(o["depth"], si["depths"] - 1) < pd:
+                    fi += pose
+            elif si["anim"] and (o["depth"] == 0 or o.get("open")):
+                fi = pose
             else:
                 fi = si["anim"] + min(o["depth"], si["depths"] - 1)
             _, w, h = si["frames"][fi]
@@ -194,13 +202,13 @@ def sprite_list():
     """{"types": [...], "palette": {"1": "#000000", ...}} for the sprite tool."""
     out = []
     for name, t in sprites.registry().items():
-        f0 = t["frames"][t["anim_frames"]]
+        f0 = t["frames"][sprites.still_frame(t, 0)]
         drawn = "source_frames" in t or (t.get("kind") == "scenery" and os.path.exists(spr_path(t)))
         out.append({"name": name, "kind": t.get("kind", "enemy"), "file": t["file"], "drawn": drawn,
                     "depths": t["depths"], "anim": t["anim_frames"], "flags": t["flags"],
                     "size": [2 * f0["bytes"], f0["rows"]], "frames": len(t["frames"]),
                     "imported": "source_frames" in t, "source": t.get("source_image"),
-                    "anim_speed": t["anim_speed"]})
+                    "anim_speed": t["anim_speed"], "anim_depths": t.get("anim_depths", 0)})
     pal = {f"{i:X}": "#%02x%02x%02x" % c for i, c in sprites.PALETTE.items()}
     return {"types": out, "palette": pal, "shared": {f"{k:X}": v for k, v in sprites.SHARED.items()},
             "decalage": sprites.DECALAGE}
@@ -256,6 +264,10 @@ def save_upload(data_url, path_noext):
 def import_opts(req):
     o = {"width": int(req.get("width") or 64), "kind": req.get("kind", "enemy"),
          "anim_speed": int(req.get("anim_speed") or 2)}
+    ad = req.get("anim_depths", "auto")
+    o["anim_depths"] = ad if ad in ("auto", None) else int(ad)
+    if o["anim_depths"] is None:
+        o["anim_depths"] = "auto"
     if req.get("height"):
         o["height"] = int(req["height"])
     if req.get("depths"):

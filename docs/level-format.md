@@ -181,10 +181,12 @@ defined once at the top level of the JSON and used by `wave` events.
   fires `count` (1-8) shots, one every `every` frames from frame `t`.
   On a figure 8 the approach (far tip to near tip) is the first half of
   each lap, so two bursts in that half fire twice on the way in.
-- **`open`** lists frame ranges `[from, to]` (inclusive) in which an
-  animated enemy (the trident) plays its open animation at whatever depth
-  it is at, and cannot collide with the player: it is hovering in front.
-  Normally the animation only plays at depth 0. Example: hover at depth 2
+- **`open`** lists frame ranges `[from, to]` (inclusive) in which the
+  enemy cannot collide with the player (it is hovering in front), and an
+  enemy with full-size poses (the trident, `anim_depths` 0) plays its open
+  animation at whatever depth it is at; otherwise those only animate at
+  depth 0. Types imported with per-depth poses animate at their nearest
+  depths all the time. Example: hover at depth 2
   with `"open": [[12, 24]]` so its bullets travel to the player.
 - **`shield`** makes the enemy immune to shots on some frames: a list of
   ranges `[[from, to]]`, or `"closed"` for every frame that isn't `open`.

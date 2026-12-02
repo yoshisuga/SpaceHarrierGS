@@ -15,8 +15,12 @@ Usage:
                             animation, 16 depths, default flags solid,shoot)
           --depths N        depth sizes (default 15, scenery 16; farther
                             uses the smallest; scenery appears at the last)
-          --anim A.png ...  animation frames shown at depth 0 (or while a
-                            path holds it open); spread over the engine's 4
+          --anim A.png ...  more poses (the main image is the first); spread
+                            over the engine's 4 animation frames
+          --anim-depths N   animate at the N nearest depths (4 poses at each
+                            size), still beyond; "auto" (default) = as many
+                            as fit the slot; 0 = the old way: full-size poses
+                            at depth 0 (or while a path holds it open) only
           --anim-speed N    animation rate (default 2)
           --key RRGGBB      background colour (default: the image's alpha,
                             else its top-left pixel)
@@ -35,14 +39,18 @@ Usage:
 
 A type file names its pixel source, "source_frames" (a folder of frame PNGs
 under sprites/) or "source_shp" (an FTA .SHP file), and lists its frames:
-"anim_frames" (0 or 4) animation frames, then one per depth, largest first.
+"anim_frames" (0 or 4) and "anim_depths": with anim_depths n > 0, the 4
+poses at each of the n nearest depths (frame depth*4 + pose), then one still
+frame per farther depth; with anim_depths 0, the 4 animation frames (shown
+at depth 0 or while open), then one frame per depth, largest first.
 
 .SPR layout (little-endian):
     0  'SP'           magic
     2  version (1)
     3  frame count    (1..SPR_MAX_FRAMES)
     4  depths         (depth sizes; depths past the last use the smallest)
-    5  anim frames    (frames 0..n-1 animate at depth 0; 0 = none)
+    5  anim frames    (frames 0..n-1 animate at depth 0; 0 = none;
+                       $80 + n: 4 poses at each of the n nearest depths)
     6  anim speed     (frame clock right-shift: 1 = every 2 frames, ...)
     7  flags          (OF_* bits: 1 solid, 2 shootable, 4 tall, $10 flying,
                        $20 indestructible: shots stop on it, it never breaks)
@@ -63,10 +71,11 @@ ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 SPRITE_DIR = os.path.join(ROOT, "sprites")
 SPR_MAGIC = b"SP"
 SPR_VERSION = 1
-SPR_MAX_FRAMES = 16          # each enemy slot owns 16 shape numbers
+SPR_MAX_FRAMES = 32          # each enemy slot owns 32 shape numbers
+SCENERY_MAX_FRAMES = 16      # each scenery slot 16
 SPR_MAX_BYTES = 16384        # each slot's load buffer
 SLOT_CODE = 32768            # each slot's built (compiled) code
-CODE_PER_BYTE = 3            # built code is roughly 2-3x the pixel bytes
+CODE_PER_BYTE = 2.7          # built code per pixel byte (measured: about 2.6)
 ANIM_FRAMES = 4              # Print_Shape's ping-pong plays frames 0-3
 FLAGS = {"solid": 0x01, "shoot": 0x02, "tall": 0x04, "fly": 0x10, "indestructible": 0x20}
 KINDS = ("enemy", "scenery")    # which slots a type loads into (levels: "enemies"/"scenery")
@@ -104,13 +113,40 @@ def registry():
     return out
 
 
+def frame_count(t):
+    """Frames a type needs: per-depth animation (anim_depths n) has 4 poses
+    at each of the n nearest depths, then one per farther depth."""
+    n = t.get("anim_depths", 0)
+    return ANIM_FRAMES * n + t["depths"] - n if n else t["anim_frames"] + t["depths"]
+
+
+def still_frame(t, depth):
+    """Frame index the engine draws at this depth when not animating (and
+    pose 0 at an animated depth: every pose of a depth has the same size)."""
+    d = min(depth, t["depths"] - 1)
+    n = t.get("anim_depths", 0)
+    if n:
+        return ANIM_FRAMES * d if d < n else 3 * n + d
+    return t["anim_frames"] + d
+
+
+def anim_byte(t):
+    n = t.get("anim_depths", 0)
+    return 0x80 | n if n else t["anim_frames"]
+
+
 def check_type(t):
     name = t.get("name", "?")
     frames = t.get("frames", [])
-    if not 1 <= len(frames) <= SPR_MAX_FRAMES:
-        raise SpriteError(f"{name}: 1-{SPR_MAX_FRAMES} frames, has {len(frames)}")
-    if t["anim_frames"] + t["depths"] != len(frames):
-        raise SpriteError(f"{name}: anim_frames + depths must equal the frame count")
+    limit = SCENERY_MAX_FRAMES if t.get("kind") == "scenery" else SPR_MAX_FRAMES
+    if not 1 <= len(frames) <= limit:
+        raise SpriteError(f"{name}: 1-{limit} frames, has {len(frames)}")
+    n = t.get("anim_depths", 0)
+    if n and (t["anim_frames"] != ANIM_FRAMES or not 1 <= n <= t["depths"]):
+        raise SpriteError(f"{name}: anim_depths needs anim_frames 4 and 1..depths")
+    if frame_count(t) != len(frames):
+        raise SpriteError(f"{name}: frame count must be " + (
+            "4 x anim_depths + the still depths" if n else "anim_frames + depths"))
     if t["anim_frames"] not in (0, ANIM_FRAMES):
         raise SpriteError(f"{name}: anim_frames must be 0 or {ANIM_FRAMES} "
                           "(the engine's animation plays 4 frames)")
@@ -139,7 +175,7 @@ def pack(t, data):
     flags = sum(FLAGS[k] for k in t["flags"])
     data_off = 12 + 6 * len(frames)
     head = SPR_MAGIC + struct.pack("<BBBBBBHH", SPR_VERSION, len(frames), t["depths"],
-                                   t["anim_frames"], t["anim_speed"], flags, data_off, 0)
+                                   anim_byte(t), t["anim_speed"], flags, data_off, 0)
     table = b"".join(struct.pack("<HHH", f["offset"], f["rows"], f["bytes"]) for f in frames)
     out = head + table + bytes(data)
     if len(out) > SPR_MAX_BYTES:
@@ -153,7 +189,9 @@ def unpack(b):
     ver, n, depths, anim, speed, flags, data_off, _ = struct.unpack_from("<BBBBBBHH", b, 2)
     frames = [dict(zip(("offset", "rows", "bytes"), struct.unpack_from("<HHH", b, 12 + 6 * i)))
               for i in range(n)]
-    return {"version": ver, "depths": depths, "anim_frames": anim, "anim_speed": speed,
+    pd = anim & 0x7F if anim & 0x80 else 0
+    return {"version": ver, "depths": depths, "anim_frames": ANIM_FRAMES if pd else anim,
+            "anim_depths": pd, "anim_speed": speed,
             "flags": flags, "frames": frames, "data": b[data_off:]}
 
 
@@ -328,8 +366,11 @@ def preview(t, out=None):
                         yy = y0 + H0 - len(f) * z + ry * z
                         d.rectangle([x + rx * z, yy, x + rx * z + z - 1, yy + z - 1],
                                     fill=PALETTE[c])
-        a = t["anim_frames"]
-        label = f"a{i}" if i < a else f"d{i - a}"
+        a, n = t["anim_frames"], t.get("anim_depths", 0)
+        if n:
+            label = f"d{i // 4}.{i % 4}" if i < 4 * n else f"d{i - 3 * n}"
+        else:
+            label = f"a{i}" if i < a else f"d{i - a}"
         d.text((x, H0 * 2 + pad * 2 + 2), label, fill=(230, 230, 230))
         x += cw[i] + pad
     path = out or os.path.join(frames_dir(t), "preview.png")
@@ -337,10 +378,54 @@ def preview(t, out=None):
     return path
 
 
+def anim_sources(image, anim, key, size0):
+    """The main image and the animation poses, cropped to one box (the box
+    around all of them on a shared canvas, else each centred in the largest)
+    and that box's size at depth 0, scaled like the main image."""
+    full = [load_source(a, key, crop=False) for a in [image] + list(anim)]
+    if len({im.size for im, _ in full}) == 1:
+        # same canvas: crop every pose by the box around all of them, so
+        # a smaller pose stays smaller and in place (not stretched)
+        boxes = [b for _, b in full]
+        u = (min(b[0] for b in boxes), min(b[1] for b in boxes),
+             max(b[2] for b in boxes), max(b[3] for b in boxes))
+        mb = boxes[0]
+        sx, sy = size0[0] / (mb[2] - mb[0]), size0[1] / (mb[3] - mb[1])
+        W, H = u[2] - u[0], u[3] - u[1]
+        srcs = [im.crop(u) for im, _ in full]
+    else:
+        # different canvases: crop each pose to its art, scale all of them
+        # like the main image (no stretching) and centre them in one box
+        print("note: animation images differ in canvas size: each pose is cropped "
+              "to its art and centred (draw them on one canvas to control placement)")
+        Image = _img()
+        crops = [im.crop(b) for im, b in full]
+        W, H = max(c.width for c in crops), max(c.height for c in crops)
+        srcs = []
+        for c in crops:
+            pad = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+            pad.paste(c, ((W - c.width) // 2, (H - c.height) // 2))
+            srcs.append(pad)
+        sx, sy = size0[0] / crops[0].width, size0[1] / crops[0].height
+    aw = max(4, int(round(W * sx / 2)) * 2)
+    ah = max(2, int(round(H * sy)))
+    return srcs, aw, ah
+
+
+def code_of(poses, still, pd):
+    """code_estimate for 4 poses at the pd nearest depths + still beyond."""
+    fr = [f for d in range(pd) for f in poses[d]] + still[pd:]
+    return round(CODE_PER_BYTE * sum(len(f) * len(f[0]) // 2 for f in fr))
+
+
 def plan_import(name, image, width=64, height=None, depths=None, anim=(), anim_speed=2,
-                key=None, colours=None, flags=None, file=None, kind="enemy"):
+                key=None, colours=None, flags=None, file=None, kind="enemy",
+                anim_depths="auto"):
     """Everything import_image makes, without writing anything: returns
-    (type dict, frames as rows of colour indices, packed .SPR bytes)."""
+    (type dict, frames as rows of colour indices, packed .SPR bytes).
+    anim_depths: with animation images, how many of the nearest depths get
+    all 4 poses ("auto": as many as fit the slot; 0: full-size poses shown
+    at depth 0 or while open, the trident's way)."""
     if not name.isidentifier() or name != name.lower():
         raise SpriteError("name: lowercase letters, digits and _")
     if kind not in KINDS:
@@ -360,49 +445,46 @@ def plan_import(name, image, width=64, height=None, depths=None, anim=(), anim_s
     src = load_source(image, key)
     if height is None:
         height = max(2, round(width * src.height / src.width / ASPECT))
-    n_anim = ANIM_FRAMES if anim else 0
-    if n_anim + depths > SPR_MAX_FRAMES:
-        depths = SPR_MAX_FRAMES - n_anim
-        print(f"note: {depths} depth sizes (16 frames per type, {n_anim} for animation)")
     sizes = depth_sizes(width, height, depths)
-    frames = []
+    n_anim = ANIM_FRAMES if anim else 0
+    frames, pd = [], 0
     if anim:
-        full = [load_source(a, key, crop=False) for a in [image] + list(anim)]
-        if len({im.size for im, _ in full}) == 1:
-            # same canvas: crop every pose by the box around all of them, so
-            # a smaller pose stays smaller and in place (not stretched)
-            boxes = [b for _, b in full]
-            u = (min(b[0] for b in boxes), min(b[1] for b in boxes),
-                 max(b[2] for b in boxes), max(b[3] for b in boxes))
-            mb = boxes[0]
-            sx, sy = sizes[0][0] / (mb[2] - mb[0]), sizes[0][1] / (mb[3] - mb[1])
-            aw = max(4, int(round((u[2] - u[0]) * sx / 2)) * 2)
-            ah = max(2, int(round((u[3] - u[1]) * sy)))
-            srcs = [im.crop(u) for im, _ in full]
-        else:
-            # different canvases: crop each pose to its art, scale all of them
-            # like the main image (no stretching) and centre them in one box
-            print("note: animation images differ in canvas size: each pose is cropped "
-                  "to its art and centred (draw them on one canvas to control placement)")
-            Image = _img()
-            crops = [im.crop(b) for im, b in full]
-            W, H = max(c.width for c in crops), max(c.height for c in crops)
-            srcs = []
-            for c in crops:
-                pad = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-                pad.paste(c, ((W - c.width) // 2, (H - c.height) // 2))
-                srcs.append(pad)
-            sx, sy = sizes[0][0] / crops[0].width, sizes[0][1] / crops[0].height
-            aw = max(4, int(round(W * sx / 2)) * 2)
-            ah = max(2, int(round(H * sy)))
+        srcs, aw, ah = anim_sources(image, anim, key, sizes[0])
         # spread the images over the engine's 4 ping-pong frames
         pick = [srcs[round(i * (len(srcs) - 1) / (ANIM_FRAMES - 1))] for i in range(ANIM_FRAMES)]
-        frames += [render(s, aw, ah, allowed) for s in pick]
-    frames += [render(src, w, h, allowed) for w, h in sizes]
+        if anim_depths == 0:                     # full-size poses at depth 0 only
+            if n_anim + depths > SPR_MAX_FRAMES:
+                depths = SPR_MAX_FRAMES - n_anim
+                sizes = sizes[:depths]
+                print(f"note: {depths} depth sizes ({SPR_MAX_FRAMES} frames per type)")
+            frames += [render(s, aw, ah, allowed) for s in pick]
+            frames += [render(src, w, h, allowed) for w, h in sizes]
+        else:
+            # every frame from the poses' common box, so sizes match
+            psizes = depth_sizes(aw, ah, depths)
+            poses = [[render(s, w, h, allowed) for s in pick] for w, h in psizes]
+            still = [render(pick[0], w, h, allowed) for w, h in psizes]
+            # most depths: 4n + (depths - n) <= 32 frames, then the slot's code
+            most = min(depths, (SPR_MAX_FRAMES - depths) // (ANIM_FRAMES - 1))
+            if anim_depths == "auto":
+                pd = most
+                while pd > 1 and code_of(poses, still, pd) > SLOT_CODE * 0.9:
+                    pd -= 1
+            else:
+                pd = int(anim_depths)
+                if not 1 <= pd <= most:
+                    raise SpriteError(f"anim depths: 1-{most} with {depths} depths "
+                                      f"({SPR_MAX_FRAMES} frames per type)")
+            for d in range(pd):
+                frames += poses[d]
+            frames += still[pd:]
+    else:
+        frames += [render(src, w, h, allowed) for w, h in sizes]
     t = {"name": name, "kind": kind, "file": file or (name.upper()[:8] + ".SPR"),
          "source_frames": name,
          "source_image": os.path.relpath(os.path.abspath(image), ROOT),
-         "depths": depths, "anim_frames": n_anim, "anim_speed": anim_speed if n_anim else 0,
+         "depths": depths, "anim_frames": n_anim, "anim_depths": pd,
+         "anim_speed": anim_speed if n_anim else 0,
          "flags": list(flags),
          "frames": [{"rows": len(f), "bytes": len(f[0]) // 2} for f in frames]}
     check_type(t)
@@ -450,9 +532,12 @@ def report_lines(t, frames, spr):
                 if c != CLEAR:
                     used[c] = used.get(c, 0) + 1
     code = code_estimate(spr, frames)
-    out.append(f"{t['name']}: {len(frames)} frames ({t['anim_frames']} animation, "
-               f"{t['depths']} depths), depth 0 {len(frames[t['anim_frames']][0])}x"
-               f"{len(frames[t['anim_frames']])} px; {len(spr)} bytes packed "
+    n = t.get("anim_depths", 0)
+    kind = (f"4 poses at the {n} nearest depths" if n else f"{t['anim_frames']} animation")
+    d0 = frames[still_frame(t, 0)]
+    out.append(f"{t['name']}: {len(frames)} frames ({kind}, "
+               f"{t['depths']} depths), depth 0 {len(d0[0])}x"
+               f"{len(d0)} px; {len(spr)} bytes packed "
                f"(slot buffer {SPR_MAX_BYTES}); built code about {code} bytes (slot {SLOT_CODE})")
     if code > SLOT_CODE:
         out.append("WARNING: probably too big for a slot: try a smaller --width or fewer depths")
@@ -464,7 +549,7 @@ def report_lines(t, frames, spr):
 
 
 def code_estimate(spr, frames):
-    return CODE_PER_BYTE * (len(spr) - 12 - 6 * len(frames))
+    return round(CODE_PER_BYTE * (len(spr) - 12 - 6 * len(frames)))
 
 
 def build(src, out):
@@ -508,6 +593,7 @@ def main():
                 depths=int(opt(args, "--depths")) if "--depths" in args else None,
                 anim=opt(args, "--anim", [], "*"),
                 anim_speed=int(opt(args, "--anim-speed", 2)), key=opt(args, "--key"),
+                anim_depths=(lambda v: v if v == "auto" else int(v))(opt(args, "--anim-depths", "auto")),
                 colours=[int(c, 16) for c in cols.split(",")] if cols else None,
                 flags=opt(args, "--flags").split(",") if "--flags" in args else None,
                 file=opt(args, "--file"), force="--force" in args,

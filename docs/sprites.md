@@ -58,14 +58,20 @@ every size the engine needs:
   colours (`--colours 1,2,5,...` to limit them). The report lists the
   colours used and what else on screen shares them.
 - **Animation:** `--anim` images (with the main image) are spread over the
-  engine's 4 depth-0 animation frames (played 0,1,2,3,3,3,2,1). A type has
-  16 frames at most, so with animation it gets 12 depth sizes.
+  engine's 4 animation poses (played 0,1,2,3,3,3,2,1). By default
+  (`--anim-depths auto`) every pose is made at each of the nearest depth
+  sizes, so the enemy animates while it moves near and far; farther sizes
+  are still frames (too small to see a pose change). The importer animates
+  as many depths as fit: 32 frames per enemy type (4 x animated depths +
+  the still ones) and the slot's 32 KB of code (hexa: width 48, 4 poses at
+  the 5 nearest of 15 depths, about 29 KB). `--anim-depths N` sets it;
+  `--anim-depths 0` is the trident's way: full-size poses only at depth 0
+  or while a path holds the enemy `open`.
   Poses drawn on one canvas are cropped by the box around all of them, so
   they keep their positions. Poses on canvases of different sizes are each
   cropped to their art, scaled like the main image (never stretched) and
-  centred. The animation frames are as big as the largest pose, so they
-  cost the most code: check the "built code" line (4 poses at width 64
-  overflow a 32 KB slot; 56 fits).
+  centred, and every frame is made from that common box. Poses cost the
+  most code: check the "built code" line.
 - **Background:** the top-left pixel's colour is the background. A solid
   line of another colour along an edge (a screenshot's window border) is
   removed too.
@@ -109,9 +115,10 @@ flies it in MAME.
 | `file` | the packed file on disk (`/s/SPR/<file>`): up to 8 capitals/digits + `.SPR` |
 | `source_frames` | folder under `sprites/` with one PNG per frame (`00.png`...), as written by `import` |
 | `source_shp` | or: an FTA `.SHP` (relative to the asset folder `build.sh` uses); `frames` then also give each frame's `offset` |
-| `frames` | up to 16: first the animation frames, then one per depth, largest (depth 0) first. `offset` into the pixel data, `rows`, `bytes` per row (2 pixels per byte) |
+| `frames` | up to 32 (scenery 16): with `anim_depths` n, the 4 poses of each of the n nearest depths (frame depth x 4 + pose), then one per farther depth; else first the animation frames, then one per depth, largest (depth 0) first. `offset` into the pixel data, `rows`, `bytes` per row (2 pixels per byte) |
 | `depths` | number of depth sizes; farther depths use the smallest |
-| `anim_frames` | 0 or 4: frames that animate (ping-pong 0,1,2,3,3,3,2,1) at depth 0, or while a path holds it `open` |
+| `anim_frames` | 0 or 4: animation poses (ping-pong 0,1,2,3,3,3,2,1) |
+| `anim_depths` | n > 0: the poses exist at the n nearest depths and play there all the time. 0: the 4 poses are full size and play at depth 0, or while a path holds the enemy `open` |
 | `anim_speed` | animation rate: the frame clock shifted right this many times |
 | `kind` | `enemy` (default) or `scenery` |
 | `flags` | `solid` (kills the player on contact), `shoot` (player shots hit it), `tall` (hits ignore altitude), `fly` (altitude scale floor, keeps it off the horizon), `indestructible` (scenery: shots stop on it, never breaks) |
@@ -126,9 +133,9 @@ flies it in MAME.
 |---|---|---|
 | 0 | 2 | `SP` |
 | 2 | 1 | version (1) |
-| 3 | 1 | frame count (1-16) |
+| 3 | 1 | frame count (1-32; scenery 1-16) |
 | 4 | 1 | depths |
-| 5 | 1 | animation frames |
+| 5 | 1 | animation frames (4), or `$80` + n: 4 poses at each of the n nearest depths |
 | 6 | 1 | animation speed |
 | 7 | 1 | flags (`$01` solid, `$02` shoot, `$04` tall, `$10` fly, `$20` indestructible) |
 | 8 | 2 | pixel data offset |
@@ -136,8 +143,8 @@ flies it in MAME.
 | 12 | 6 x n | frame table: offset into the pixel data, rows, bytes per row (words) |
 | | | pixel data (FTA shape bytes, colour E transparent) |
 
-Limits: 16 KB per file (its load buffer), 16 frames, and 32 KB of built
-sprite code per slot. Built code is roughly 2-3x the pixel data (ship 3.9 KB
+Limits: 16 KB per file (its load buffer), 32 frames (scenery 16), and 32 KB
+of built sprite code per slot. Built code is roughly 2.6x the pixel data (ship 3.9 KB
 -> 7.3 KB, trident 4.7 -> 10.8, robot 7.7 -> 21.3). A slot whose code would
 not fit is left empty, and its enemies draw as harmless explosions.
 
@@ -146,7 +153,8 @@ not fit is left empty, and its enemies draw as harmless explosions.
 | | |
 |---|---|
 | Natures | enemy slots 0-3: `$83`, `$84`, `$85`, `$8A` (ShapeInfo / ObjFlags entries 5, 6, 7, 12); scenery slots 0-3: `0`, `1`, `2`, `$8B` (entries 0, 1, 2, 13) |
-| Shape numbers | enemy slot *i*: `92 + 16i` .. `+15`; scenery slot *i*: `256 + 16i` .. `+15`; dragon Face 156, Mid 172, Back 187; enemy bullets 203-247 (320 in all: TABLE_ROUT, Shape_Largeur/Hauteur) |
+| Shape numbers | enemy slot *i*: `320 + 32i` .. `+31`; scenery slot *i*: `256 + 16i` .. `+15`; dragon Face 156, Mid 172, Back 187; enemy bullets 203-247 (448 in all: TABLE_ROUT, Shape_Largeur/Hauteur) |
+| Frame choice | `Print_Shape`: with per-depth animation (ShapeInfo numAnim `$80` + n) depth d < n draws base + 4d + pose, farther depths base + 3n + d; otherwise numAnim poses at depth 0 / open, then base + numAnim + d |
 | Files | bank `$51` (`SPR_BUF`), 16 KB per slot; the scenery set reuses the same buffers (a file is only needed while its slot is built) |
 | Built code | enemy slots 0-1 bank `$4B` (`$0000`, `$8000`), 2-3 bank `$52`; scenery slots 0-1 bank `$53`, 2-3 bank `$54` |
 | Level file | header words at offset 12 / 14: offset of the enemy / scenery set table (0 = default). Table: count, then per slot a GS/OS path (length word + `SPR/NAME.SPR`), zero padded to 64 bytes |

@@ -73,7 +73,8 @@ def scale4(obj, decal):
 def animated(o):
     """An enemy drawn with its animation frames (depth 0, or open)."""
     s = SLOTS.get(o["nature"])
-    return bool(s and s["anim"] and (o["depth"] == 0 or o.get("open")))
+    # per-depth poses (pd) are all the size of their depth: checked as usual
+    return bool(s and s["anim"] and not s.get("pd") and (o["depth"] == 0 or o.get("open")))
 
 
 def checked(n):
@@ -85,7 +86,11 @@ def expected_box(obj, shot, decal, frames, hauteur):
     depth = obj["depth"]
     s = SLOTS[obj["nature"]]
     name, fly = s["name"], s["flags"] & OF_FLY
-    shape = s["base"] + s["anim"] + min(depth, s["depths"] - 1)
+    d, pd = min(depth, s["depths"] - 1), s.get("pd", 0)
+    if pd:      # 4 poses at each of the pd nearest depths, then still frames
+        shape = s["base"] + (4 * d if d < pd else 3 * pd + d)
+    else:
+        shape = s["base"] + s["anim"] + d
     nlgn, ncol = SIZES["hauteur"][shape], SIZES["largeur"][shape]
     d4 = scale4(obj, decal)
     delta = s16((obj["hori"] - shot["cx"]) & 0xFFFF)
@@ -229,7 +234,9 @@ def main():
             base, md, speed = si[idx * 3:idx * 3 + 3]
             if base != 40:               # 40 = explosion fallback: slot empty
                 SLOTS[nat] = {"name": f"{prefix}{list(natures).index(nat)}", "base": base,
-                              "depths": md & 0xFF, "anim": md >> 8,
+                              "depths": md & 0xFF,
+                              "anim": 4 if md & 0x8000 else md >> 8,
+                              "pd": (md >> 8) & 0x7F if md & 0x8000 else 0,
                               "flags": es["objflags"][idx]}
     shots = [l for l in lines if l["type"] == "shot"]
     report, failures, thumbs = [], 0, []

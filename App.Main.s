@@ -1754,11 +1754,12 @@ ESLOT3_NATURE equ  $8A        ; enemy slot 3 (slots 0-2 are $83-$85)
 ; Enemy sprite slots (docs/sprites.md): each level loads up to 4 enemy
 ; types from .SPR files and builds them at level start
 ESLOT_COUNT   equ  4
-ESLOT_BASE    equ  92         ; shape numbers 92-155, 16 per slot
-ESLOT_FRAMES  equ  16
+ESLOT_BASE    equ  320        ; shape numbers 320-447, 32 per slot
+ESLOT_FRAMES  equ  32
+SSLOT_FRAMES  equ  16
 SSLOT_BASE    equ  256        ; scenery slots: shape numbers 256-319, 16 per slot
 SSLOT3_NATURE equ  $8B        ; scenery slot 3 (slots 0-2 are natures 0-2)
-NUM_SHAPES    equ  320        ; TABLE_ROUT entries / Shape_Largeur / Shape_Hauteur
+NUM_SHAPES    equ  448        ; TABLE_ROUT entries / Shape_Largeur / Shape_Hauteur
 FACE_BASE     equ  156        ; dragon and enemy-bullet shapes follow
 MID_BASE      equ  172
 BACK_BASE     equ  187
@@ -2441,7 +2442,27 @@ CheckCollisions
             cmp    _colTD
             bcc    :colTDepth       ; maxDepth-1 < depth: use maxDepth-1
             lda    _colTD
-:colTDepth  clc
+:colTDepth  sta    _colTmp          ; clamped depth
+            lda    ShapeInfo+2,x
+            bpl    :colTFrame       ; per-depth poses (numAnim bit 7)?
+            xba
+            and    #$007F           ; n animated depths
+            cmp    _colTmp          ; n <= depth: still frame
+            beq    :colTStill
+            bcc    :colTStill
+            lda    _colTmp          ; depth < n: pose 0 at depth*4
+            asl
+            asl
+            bra    :colTSet
+:colTStill  sta    _colTD           ; (target depth no longer needed)
+            asl
+            clc
+            adc    _colTD           ; 3n
+            clc
+            adc    _colTmp          ; + depth
+            bra    :colTSet
+:colTFrame  lda    _colTmp
+:colTSet    clc
             adc    ShapeInfo,x      ; target shape number
             tax
             lda    Shape_Largeur,x
@@ -4731,6 +4752,33 @@ Print_Shape
             brl    :psProject
 :psNotEB
 
+            ; Per-depth animation (numAnim bit 7): 4 poses at each of the n
+            ; nearest depths, always animating; farther depths are still
+            lda    _siMaxAnim
+            bpl    :psClassic
+            xba
+            and    #$007F           ; n = animated depths
+            sta    _siTmp6
+            lda    _siDepth
+            cmp    _siTmp6
+            bcs    :psPDStill
+            asl
+            asl                     ; depth * 4: this depth's poses
+            clc
+            adc    _siBase
+            sta    _siBase
+            bra    :psAnimOk
+:psPDStill  lda    _siTmp6          ; still: base + 3n + depth
+            asl
+            clc
+            adc    _siTmp6
+            clc
+            adc    _siDepth
+            clc
+            adc    _siBase
+            sta    _Nbr_Shape
+            brl    :psProject
+:psClassic
             ; Check animation: if numAnim > 0 AND depth == 0
             lda    _siMaxAnim
             and    #$FF00           ; numAnim in high byte
@@ -5794,6 +5842,13 @@ LoadSet
             cmp    #ESLOT_FRAMES+1
             BCSL   :lesNext
             sta    _lesN
+            lda    _lesIdx
+            cmp    #ESLOT_COUNT*2   ; scenery slots (index 8+) hold 16
+            bcc    :lesNOk
+            lda    _lesN
+            cmp    #SSLOT_FRAMES+1
+            BCSL   :lesNext
+:lesNOk
             ldal   SPR_BUF+8,x      ; data offset
             sta    _lesData
             ; ShapeInfo: base (fixed), anim<<8 | depths, speed
@@ -5906,7 +5961,7 @@ EslotFallback
 ; buffer offset in SPR_BUF
 EslotSI     da     5*6,6*6,7*6,12*6,0*6,1*6,2*6,13*6
 EslotOF     da     5*2,6*2,7*2,12*2,0*2,1*2,2*2,13*2
-EslotBaseT  da     ESLOT_BASE,ESLOT_BASE+16,ESLOT_BASE+32,ESLOT_BASE+48
+EslotBaseT  da     ESLOT_BASE,ESLOT_BASE+32,ESLOT_BASE+64,ESLOT_BASE+96
             da     SSLOT_BASE,SSLOT_BASE+16,SSLOT_BASE+32,SSLOT_BASE+48
 EslotRout   da     $0000,$8000,$0000,$8000,$0000,$8000,$0000,$8000
 EslotRoutB  da     ^ROUT2,^ROUT2,^ESLOT_ROUT23,^ESLOT_ROUT23
@@ -6510,8 +6565,13 @@ Tbl_Fire
 ;   animSpeed: FrameTimer right-shift count (1=every 2, 2=every 4, 3=every 8)
 ; Index: 0=tree,1=rock,2=bush,3=bullet,4=explo,5-7=enemy slots 0-2,8=ebullet,
 ; 9=drgnHead,10=drgnBody,11=drgnBodyB,12=enemy slot 3
-; Shape numbers: 24-91 scenery/shot/explosion, 92-155 enemy slots (16 each,
-; built per level), 156-171 Face, 172-186 Mid, 187-202 Back, 203-247 Fire
+; Shape numbers: 24-91 shot/explosion, 156-171 Face, 172-186 Mid,
+; 187-202 Back, 203-247 Fire, 256-319 scenery slots (16 each), 320-447
+; enemy slots (32 each); slots are built per level.
+; numAnim with bit 7 set ($80 + n): per-depth animation, 4 poses at each of
+; the n nearest depths (frame = depth*4 + pose), then one still frame per
+; depth (frame = 3n + depth). Otherwise numAnim frames shown at depth 0 or
+; while the path holds the enemy open, then one frame per depth.
 ; =====================================================================
 ShapeInfo
 ;          baseShape, numAnim*256+maxDepth, animSpeed
@@ -6521,13 +6581,13 @@ ShapeInfo
             da     51,0*256+11,0      ; bullet:  base 51, 11 depths, 0 anim
             da     40,0*256+11,0      ; explo:   base 40, 11 depths, 0 anim
             da     ESLOT_BASE,0,0     ; enemy slot 0 ($83): set by LoadSets
-            da     ESLOT_BASE+16,0,0  ; enemy slot 1 ($84)
-            da     ESLOT_BASE+32,0,0  ; enemy slot 2 ($85)
+            da     ESLOT_BASE+32,0,0  ; enemy slot 1 ($84)
+            da     ESLOT_BASE+64,0,0  ; enemy slot 2 ($85)
             da     FIRE_BASE,6*256+15,0 ; ebullet: spun player shot (see EB_SPIN_DEPTHS)
             da     FACE_BASE,0*256+16,0 ; drgnHead: Face sprites, 16 depths
             da     MID_BASE,0*256+15,0  ; drgnBody: Mid sprites, 15 depths
             da     BACK_BASE,0*256+16,0 ; drgnBodyB: Back sprites, 16 depths
-            da     ESLOT_BASE+48,0,0  ; enemy slot 3 ($8A)
+            da     ESLOT_BASE+96,0,0  ; enemy slot 3 ($8A)
             da     SSLOT_BASE+48,0,0  ; scenery slot 3 ($8B)
 
 ; =====================================================================

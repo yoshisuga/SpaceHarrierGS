@@ -93,6 +93,7 @@
       <input type="file" id="animFile" accept="image/*" multiple hidden>
       <div class="row">
         <label>Speed (frame clock shift) <input type="number" id="animSpeed" min="0" max="5" value="2"></label>
+        <label title="all 4 poses at this many of the nearest depth sizes; empty = as many as fit the slot; 0 = full-size poses at depth 0 only (or while a path holds it open)">Animate at nearest depths <input type="number" id="animDepths" min="0" max="15" placeholder="auto" style="width:5em"></label>
         <label>&nbsp;<button id="animClear" type="button">Clear animation</button></label>
       </div>
     </div>
@@ -169,12 +170,13 @@ async function openType(name) {
   const r = await api("/api/sprites/frames?name=" + encodeURIComponent(name));
   current = name;
   $("viewTitle").textContent = name;
-  frames = r.frames; await loadFrameImgs(); drawAll(r.type.anim_frames, r.type.flags.includes("fly"), r.type.kind || "enemy");
+  frames = r.frames; await loadFrameImgs(); drawAll(r.type.anim_frames, r.type.flags.includes("fly"), r.type.kind || "enemy", r.type.anim_depths || 0);
   // fill the form so it can be re-imported (imported types only)
   $("formTitle").textContent = t.imported ? `Re-import ${name}` : `${name} (FTA art: not re-importable here)`;
   $("name").value = name; $("kind").value = t.kind; $("depths").value = t.depths;
   $("width").value = $("widthR").value = t.size[0]; $("height").value = "";
   $("animSpeed").value = t.anim_speed || 2;
+  $("animDepths").value = t.anim ? t.anim_depths : "";
   setFlags(t.flags); $("force").checked = true;
   image = null; anim = []; showDrops();
   status(`${name}: ${t.frames} frames, ${t.file}`);
@@ -255,14 +257,15 @@ $("new").onclick = () => {
 $("kind").onchange = () => { setFlags(DEFAULT_FLAGS[$("kind").value]); if ($("kind").value === "scenery") anim = []; showDrops(); schedulePlan(); };
 $("widthR").oninput = () => { $("width").value = $("widthR").value; schedulePlan(); };
 $("width").oninput = () => { $("widthR").value = $("width").value; schedulePlan(); };
-for (const id of ["height", "depths", "animSpeed", "key", "sprfile", "name"]) $(id).oninput = schedulePlan;
-$("zoom").onchange = () => drawAll(lastAnim, lastFly, lastKind);
+for (const id of ["height", "depths", "animSpeed", "animDepths", "key", "sprfile", "name"]) $(id).oninput = schedulePlan;
+$("zoom").onchange = () => drawAll(lastAnim, lastFly, lastKind, lastPD);
 
 function request() {
   return { name: $("name").value.trim(), kind: $("kind").value, image, anim,
            width: +$("width").value, height: $("height").value ? +$("height").value : null,
            depths: $("depths").value ? +$("depths").value : null, flags: getFlags(),
            anim_speed: +$("animSpeed").value, key: $("key").value.trim() || null,
+           anim_depths: $("animDepths").value === "" ? "auto" : +$("animDepths").value,
            colours: excluded.size ? Object.keys(PAL).filter(k => !excluded.has(k)) : null,
            file: $("sprfile").value.trim() || null, force: $("force").checked };
 }
@@ -303,7 +306,7 @@ async function showResult(r) {
   meter("mPacked", "tPacked", r.packed, r.packed_max);
   meter("mCode", "tCode", r.code, r.code_max);
   $("report").textContent = r.report.join("\n") + "\n(code size is an estimate: the real one is usually smaller)";
-  drawAll(r.type.anim_frames, r.type.flags.includes("fly"), r.type.kind);
+  drawAll(r.type.anim_frames, r.type.flags.includes("fly"), r.type.kind, r.type.anim_depths || 0);
 }
 
 function loadFrameImgs() {
@@ -312,10 +315,23 @@ function loadFrameImgs() {
 }
 
 // ---------------------------------------------------------------- drawing
-let lastAnim = 0, lastFly = false, lastKind = "enemy";
+let lastAnim = 0, lastFly = false, lastKind = "enemy", lastPD = 0, pose = 0;
+const PINGPONG = [0, 1, 2, 3, 3, 3, 2, 1];
+// frame the engine draws at depth d (pose p at an animated depth): with
+// per-depth animation (pd > 0) 4 poses at each of the pd nearest depths,
+// then one still frame per depth; else nAnim full-size frames, then depths
+function frameAt(d, p) {
+  if (lastPD) {
+    const depths = frames.length - 3 * lastPD, dd = Math.min(d, depths - 1);
+    return dd < lastPD ? 4 * dd + p : 3 * lastPD + dd;
+  }
+  return lastAnim + Math.min(d, frames.length - lastAnim - 1);
+}
+// the in-game view plays the animation (per-depth types)
+setInterval(() => { if (frames && lastPD) { pose = (pose + 1) & 7; drawGame(lastAnim, lastFly, lastKind); } }, 133);
 const ASPECT = 1.2;
-function drawAll(nAnim, fly, kind) {
-  lastAnim = nAnim; lastFly = fly; lastKind = kind;
+function drawAll(nAnim, fly, kind, pd = 0) {
+  lastAnim = nAnim; lastFly = fly; lastKind = kind; lastPD = pd;
   drawSheet(nAnim); drawGame(nAnim, fly, kind);
 }
 
@@ -349,7 +365,8 @@ function drawSheet(nAnim) {
   g.fillStyle = "#8a93a3"; g.font = "11px ui-monospace, monospace";
   x = pad;
   frames.forEach((f, i) => {
-    const lab = i < nAnim ? `a${i}` : `d${i - nAnim}`;
+    const lab = lastPD ? (i < 4 * lastPD ? `d${i >> 2}.${i & 3}` : `d${i - 3 * lastPD}`)
+                       : i < nAnim ? `a${i}` : `d${i - nAnim}`;
     g.fillText(lab, x * z, cv.height - 3);
     x += f.w + pad;
   });
@@ -365,10 +382,9 @@ function drawGame(nAnim, fly, kind) {
     g.fillStyle = (d & 1) ? "#3e5f35" : "#4a6e40"; g.fillRect(0, prev, 256, row - prev); prev = row;
   }
   if (!frames) return;
-  const depths = frames.length - nAnim;
   // one object per depth, far to near, alternating left/right like a road
   for (let d = 15; d >= 0; d--) {
-    const fi = nAnim + Math.min(d, depths - 1), f = frames[fi];
+    const fi = frameAt(d, PINGPONG[pose]), f = frames[fi];
     const d4 = 4 * DECAL[d], x = (d & 1 ? -1 : 1) * 28;
     const proj = (Math.min(Math.abs(x), 255) * d4) >> 6;
     const col = (x < 0 ? -proj : proj) + 64 - (f.w >> 2);
