@@ -178,7 +178,8 @@
           "figure8": {
             "period": 110,
             "width": 20,
-            "near": 2,
+            "near": 0,
+            "near_width": 0,
             "far": 10,
             "alt_near": 50,
             "alt_far": 95

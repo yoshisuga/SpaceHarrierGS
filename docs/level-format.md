@@ -209,6 +209,11 @@ a figure 8 lying flat on the ground (seen from above), starting at its
 - `width`: how far it swings either side (x). `near` / `far`: the depth
   range (0-15). `alt_near` / `alt_far`: the height at the near and far
   ends, in between by depth (or one `alt`). `flip`: mirror left/right.
+- `near_width` (0-1, default 1): narrows the swing towards the near tip
+  (full `width` at `far`, `near_width` x `width` at `near`). With `0` and
+  `near: 0` the near tip becomes a dive: the head comes in at the centre,
+  touches depth 0 and turns back out, with the body following it in,
+  instead of sweeping across the screen at depth 0.
 - To loop it, set the path's `loop` to the figure 8's `t`: the last key
   is back at the start, so a smooth path flows straight into the next lap.
 - Up close, keep the height low enough for the sprite to fit on screen:
@@ -357,7 +362,8 @@ hitbox.
 Tests: `levels/test_boss_chain.json` (the screenshots must show the dragon
 as ONE connected piece along its whole route; `tools/check_boss.py` counts
 connected blobs of drawn pixels) and `levels/test_boss.json` (shot down
-after `health` hits). Both fly a figure 8 (closest depth 2) with one burst per approach and
+after `health` hits). Both fly a figure 8 that dives to depth 0 at the centre and turns back
+(`near_width: 0`), with one burst per approach and
 a damage palette; the checker also verifies the palette slots (in a
 ground and a sky palette) against the hits taken every frame, that they're
 restored after, and (`"expect_deflect": true`) that shots glance off the

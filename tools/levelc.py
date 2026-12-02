@@ -118,7 +118,12 @@ def expand_figure8(name, k):
     that comes at the player.)
 
     Altitude follows depth: alt_near at `near`, alt_far at `far` (or one
-    "alt" for both). "laps" repeats it; "flip" mirrors it left/right."""
+    "alt" for both). "laps" repeats it; "flip" mirrors it left/right.
+
+    "near_width" (0..1, default 1) narrows the lobes towards the near tip:
+    the side-to-side swing is scaled from 1 at `far` down to near_width at
+    `near`. 0 makes the near tip a straight dive at the player that turns
+    back at the centre instead of sweeping across the screen."""
     import math
     f = k["figure8"]
     t0, period = k["t"], f.get("period", 120)
@@ -128,6 +133,9 @@ def expand_figure8(name, k):
     alt_near, alt_far = f.get("alt_near", f.get("alt", 60)), f.get("alt_far", f.get("alt", 60))
     laps, flip = f.get("laps", 1), -1 if f.get("flip") else 1
     lobes = f.get("lobes", "near_far")
+    near_width = f.get("near_width", 1)
+    if not 0 <= near_width <= 1:
+        raise LevelError(f"path {name}: figure8 near_width must be 0..1")
     if lobes not in ("near_far", "left_right"):
         raise LevelError(f"path {name}: figure8 lobes must be near_far or left_right")
     if not 0 <= near < far <= 15:
@@ -141,6 +149,7 @@ def expand_figure8(name, k):
         else:
             x, depth = width * math.sin(a), mid + half * math.sin(2 * a)
         u = (far - depth) / (far - near)          # 0 far .. 1 near
+        x *= 1 - (1 - near_width) * u * u
         keys.append({"t": t0 + period * i / FIG8_POINTS, "x": flip * x,
                      "alt": alt_far + (alt_near - alt_far) * u, "depth": depth})
     return keys
@@ -356,7 +365,8 @@ def box_overlap(a, b):
     the worse of the two directions (negative = apart)."""
     # (each box gets BOX_SLACK px of margin: far away the sprites are a
     # few px tall and the whole-depth projection jumps by more than that)
-    sl = BOX_SLACK
+    # ...but bigger sprites (closer) get less: there a few px is a gap
+    sl = BOX_SLACK if min(a[3] - a[1], b[3] - b[1]) < 6 else 1
     ox = (min(a[2], b[2]) - max(a[0], b[0]) + 2 * sl) / (min(a[2] - a[0], b[2] - b[0]) + 2 * sl)
     oy = (min(a[3], b[3]) - max(a[1], b[1]) + 2 * sl) / (min(a[3] - a[1], b[3] - b[1]) + 2 * sl)
     return min(ox, oy)
