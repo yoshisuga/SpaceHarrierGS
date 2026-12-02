@@ -1,0 +1,25 @@
+{
+  "name": "wait_boss: the events after it wait until the dragon has gone (here it flies off at frame ~100), then a ship wave, then loop",
+  "theme": 0,
+  "speed": 16,
+  "probe_steps": [1, 60, 115, 140],
+  "probe_trace": true,
+  "probe_frames": 240,
+  "probe_invincible": true,
+  "paths": {
+    "pass_by": { "smooth": true, "keys": [
+      { "t": 0,   "x": 50,  "alt": 100, "depth": 12 },
+      { "t": 50,  "x": 0,   "alt": 80,  "depth": 4 },
+      { "t": 100, "x": -60, "alt": 120, "depth": 13 } ], "loop": null },
+    "cross": { "keys": [
+      { "t": 0,  "x": -70, "alt": 200, "depth": 8 },
+      { "t": 50, "x": 70,  "alt": 200, "depth": 8 } ], "loop": null }
+  },
+  "events": [
+    { "dist": 3,  "op": "boss", "type": "dragon", "path": "pass_by", "segments": 3, "health": 8 },
+    { "dist": 10, "op": "wait_boss" },
+    { "dist": 11, "op": "wave", "type": "ship", "path": "cross", "count": 3, "interval": 6,
+      "why": "fires only after the dragon has gone, around frame 104" },
+    { "dist": 200, "op": "loop" }
+  ]
+}

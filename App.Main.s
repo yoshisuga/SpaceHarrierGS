@@ -115,7 +115,7 @@ Taille          equ  16
 
             sep    #$20
             lda    #$01              ; border 1 = loading assets
-            stal   $E0C034
+            jsr    SetBorder
             rep    #$20
             lda    #0                ; clear level magic: if LEVELS/L1.LVL is
             stal   LEVEL_BASE        ; missing, InitLevel sees no level and
@@ -124,25 +124,25 @@ Taille          equ  16
 
             sep    #$20
             lda    #$02              ; border 2 = checkerboard gen
-            stal   $E0C034
+            jsr    SetBorder
             rep    #$20
             jsr    ENTER
 
             sep    #$20
             lda    #$03              ; border 3 = compiling sprites
-            stal   $E0C034
+            jsr    SetBorder
             rep    #$20
             jsr    CompileSprites
 
             sep    #$20
             lda    #$04              ; border 4 = setting palettes
-            stal   $E0C034
+            jsr    SetBorder
             rep    #$20
             jsr    SetupPalettes
 
             sep    #$20
             lda    #$05              ; border 5 = entering game loop
-            stal   $E0C034
+            jsr    SetBorder
             rep    #$20
 
             ; Initialize Harrier state
@@ -170,7 +170,7 @@ Taille          equ  16
             ; Border off: entering game loop
             sep    #$20
             lda    #$00
-            stal   $E0C034
+            jsr    SetBorder
             rep    #$20
 
 ; =====================================================================
@@ -487,7 +487,7 @@ _DrawMan    equ    *-3                ; points to the 3-byte JSL operand
             sta    HitFlashTimer
             sep    #$20
             lda    #$01              ; red border
-            stal   $E0C034
+            jsr    SetBorder
             rep    #$20
             bra    :flashDone
 :noFlash    sep    #$20
@@ -496,12 +496,12 @@ _DrawMan    equ    *-3                ; points to the 3-byte JSL operand
             beq    :normBord
             sep    #$20
             lda    #$0C              ; green border = invincible
-            stal   $E0C034
+            jsr    SetBorder
             rep    #$20
             bra    :flashDone
 :normBord   sep    #$20
             lda    #$00              ; black border (normal)
-            stal   $E0C034
+            jsr    SetBorder
             rep    #$20
 :flashDone
 
@@ -1798,6 +1798,7 @@ LOP_LOOP    equ  5
 LOP_WAVE    equ  6
 LOP_FORMATION equ 7
 LOP_BOSS    equ  8
+LOP_WAITBOSS equ 9          ; hold the event list here while a boss is alive
 RESERVED_DEPTH equ $FFFE       ; enemy slot reserved by a wave, not yet visible
 SPEED_MIN   equ  1
 SPEED_MAX   equ  48            ; ground step = speed/2 must stay < 30
@@ -2846,7 +2847,12 @@ RunLevel
             BEQL   :rlForm
             cmp    #LOP_BOSS
             BEQL   :rlBoss
+            cmp    #LOP_WAITBOSS
+            BEQL   :rlWaitB
             BRL    :rlSkip          ; unknown opcode: skip it by length
+:rlWaitB    lda    BossActive       ; boss still alive: stay on this event
+            BNEL   :rlRts           ; (distance keeps counting meanwhile)
+            BRL    :rlSkip
 :rlWave     jsr    LevelWave
             BRL    :rlSkip
 :rlForm     jsr    LevelFormation
@@ -3926,6 +3932,29 @@ ClearSlotFlags
             rts
 
 ; =====================================================================
+; SetBorder — A (8-bit) = border colour 0-15. $C034 is shared with the
+; real-time clock: bits 5-7 control the clock chip, which also holds the
+; battery RAM (Control Panel settings, slot assignments). Overwriting them
+; while the system is talking to the clock can corrupt battery RAM, and the
+; firmware then resets every setting to its default at the next boot. So:
+; only the low 4 bits change, never during a clock transfer (bit 7 busy),
+; with interrupts off, and only when the colour actually changes.
+SetBorder   php
+            sep    #$20
+            and    #$0F
+            cmp    _bordLast
+            beq    :sbDone
+            sta    _bordLast
+            sei
+:sbWait     ldal   $E0C034
+            bmi    :sbWait          ; clock transfer in progress
+            and    #$F0             ; keep the clock-control bits
+            ora    _bordLast
+            stal   $E0C034
+:sbDone     plp
+            rts
+_bordLast   db     $FF              ; last colour written ($FF = none yet)
+
 ; ClearEnemyState — deactivate all enemy slots, clear paths, reset boss
 ; Called before spawning a new wave/boss from script.
 ; =====================================================================
@@ -5443,7 +5472,7 @@ CompileSprites
             ; Border $02 = before Damier compile
             sep    #$20
             lda    #$02
-            stal   $E0C034
+            jsr    SetBorder
             rep    #$20
 
             ldx    #0
@@ -5457,7 +5486,7 @@ CompileSprites
             ; Border $03 = about to call Create_Sprite for Damier
             sep    #$20
             lda    #$03
-            stal   $E0C034
+            jsr    SetBorder
             rep    #$20
 
             lda    MyDirectPage
@@ -5466,7 +5495,7 @@ CompileSprites
             ; Border $0C = after Damier compile
             sep    #$20
             lda    #$0C
-            stal   $E0C034
+            jsr    SetBorder
             rep    #$20
 
             ; =========================================

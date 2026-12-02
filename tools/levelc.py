@@ -22,7 +22,7 @@ HEADER_SIZE = 16
 MAX_SIZE = 0x8000          # LEVEL_BASE $438000 .. $43FFFF
 
 (OP_END, OP_SPEED, OP_AMBIENT, OP_PLACE, OP_THEME, OP_LOOP, OP_WAVE, OP_FORMATION,
- OP_BOSS) = range(9)
+ OP_BOSS, OP_WAIT_BOSS) = range(10)
 
 # Scenery sprite slots (docs/sprites.md): a level's "scenery" (up to 4
 # types from sprites/*.json with "kind": "scenery") are loaded into the
@@ -550,6 +550,8 @@ def encode_event(ev, idx):
         return OP_END, b""
     if op == "loop":
         return OP_LOOP, b""
+    if op == "wait_boss":       # hold the event list here while a boss is alive
+        return OP_WAIT_BOSS, b""
     if op == "speed":
         return OP_SPEED, struct.pack("<H", speed_val(ev["speed"], where))
     if op == "theme":
@@ -760,7 +762,7 @@ def compile_level(src):
 def dump(data):
     names = {OP_END: "END", OP_SPEED: "SPEED", OP_AMBIENT: "AMBIENT",
              OP_PLACE: "PLACE", OP_THEME: "THEME", OP_LOOP: "LOOP", OP_WAVE: "WAVE",
-             OP_FORMATION: "FORMATION", OP_BOSS: "BOSS"}
+             OP_FORMATION: "FORMATION", OP_BOSS: "BOSS", OP_WAIT_BOSS: "WAIT_BOSS"}
     ver, theme, speed, first, ptab, eset, sset = struct.unpack_from("<BBHHHHH", data, 4)
     print(f"header: v{ver} theme={theme} speed={speed} first=${first:04X} "
           f"paths=${ptab:04X} size={len(data)}")

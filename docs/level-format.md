@@ -142,6 +142,7 @@ Events are sorted by `dist` when compiled. Several events can share a `dist`.
 | `speed` | `speed` | Sets the scroll speed (Z units per frame). |
 | `theme` | `theme` 0-4 | Switches the stage colour theme. |
 | `loop` | none | Restarts the event list at distance 0 (endless test levels). |
+| `wait_boss` | none | Holds the event list here while a boss is alive (shot down or flown off ends it). Distance keeps counting, so the events after it that are already due fire the moment the boss is gone: `wait_boss` then `loop` restarts the level once the dragon is destroyed. Binary: WAIT_BOSS (opcode 9, 4 bytes). |
 | `end` | none | Stops event processing. Ambient spawning carries on. |
 
 ## Enemy paths and waves

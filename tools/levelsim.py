@@ -33,9 +33,9 @@ import sprites  # noqa: E402
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 
 (OP_END, OP_SPEED, OP_AMBIENT, OP_PLACE, OP_THEME, OP_LOOP, OP_WAVE, OP_FORMATION,
- OP_BOSS) = range(9)
+ OP_BOSS, OP_WAIT_BOSS) = range(10)
 OP_NAMES = ["end", "speed", "ambient", "place", "theme", "loop", "wave", "formation",
-            "boss"]
+            "boss", "wait_boss"]
 
 FREE = 0xFFFF
 RESERVED = 0xFFFE
@@ -173,6 +173,8 @@ class Sim:
             dist, op, ln = struct.unpack_from("<HBB", self.d, x)
             if dist > self.step:
                 return
+            if op == OP_WAIT_BOSS and self.boss:
+                return              # held until the boss is destroyed or leaves
             if ln < 4 or op == OP_END:
                 self.fired.append((x, "end"))
                 self.evt_on = False
