@@ -1,0 +1,115 @@
+{
+  "name": "Dragon boss: three figure 8 laps (middle dive, wide left dive, right feint), one burst per approach, 16 hits with damage colours",
+  "theme": 0,
+  "speed": 16,
+  "paths": {
+    "dragon_eight3": {
+      "smooth": true,
+      "keys": [
+        {
+          "t": 0,
+          "x": 60,
+          "alt": 110,
+          "depth": 12
+        },
+        {
+          "t": 16,
+          "figure8": {
+            "far": 10,
+            "alt_far": 95,
+            "near_width": 0,
+            "near_linger": 0.4,
+            "period": 110,
+            "width": 20,
+            "near": 0,
+            "alt_near": 50
+          }
+        },
+        {
+          "t": 126,
+          "figure8": {
+            "far": 10,
+            "alt_far": 95,
+            "near_width": 0,
+            "near_linger": 0.4,
+            "period": 96,
+            "width": 26,
+            "near": 0,
+            "alt_near": 45,
+            "flip": true,
+            "dive_x": -10
+          }
+        },
+        {
+          "t": 222,
+          "figure8": {
+            "far": 10,
+            "alt_far": 95,
+            "near_width": 0,
+            "near_linger": 0.4,
+            "period": 124,
+            "width": 14,
+            "near": 2,
+            "alt_near": 60,
+            "dive_x": 10
+          }
+        }
+      ],
+      "loop": 16,
+      "bursts": [
+        {
+          "t": 38,
+          "count": 4,
+          "every": 3
+        },
+        {
+          "t": 145,
+          "count": 4,
+          "every": 3
+        },
+        {
+          "t": 247,
+          "count": 4,
+          "every": 3
+        }
+      ]
+    }
+  },
+  "events": [
+    {
+      "dist": 3,
+      "op": "boss",
+      "type": "dragon",
+      "path": "dragon_eight3",
+      "segments": 5,
+      "health": 16,
+      "x": 0,
+      "damage_palette": [
+        {
+          "5": "093",
+          "C": "0D5",
+          "D": "062"
+        },
+        {
+          "5": "8A1",
+          "C": "BC2",
+          "D": "560"
+        },
+        {
+          "5": "874",
+          "C": "B95",
+          "D": "542"
+        },
+        {
+          "5": "644",
+          "C": "933",
+          "D": "411"
+        }
+      ]
+    },
+    {
+      "dist": 400,
+      "op": "end"
+    }
+  ]
+}
