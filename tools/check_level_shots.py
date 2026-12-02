@@ -320,6 +320,13 @@ def main():
                 report.append(tag + f"  expected col={e['col']} row={e['row']} "
                               "-> entirely outside the play area")
                 continue
+            # Mostly off the left/right edge: the few columns left show only the
+            # sprite's edge pixels (rarely its full height): can't be measured
+            if cb[2] - cb[0] <= 8 and (cb[2] - cb[0]) < (box[2] - box[0]) / 4:
+                unchecked += 1
+                report.append(tag + f"  expected col={e['col']} row={e['row']} "
+                              f"-> {(cb[2] - cb[0]) // 2} px left on screen: not checked")
+                continue
             # Everything else that could own pixels here: other objects (drawn
             # before = underneath, after = on top; either way ambiguous) and
             # the Harrier, which is always drawn last.
