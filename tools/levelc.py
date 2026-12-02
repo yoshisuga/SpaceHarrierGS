@@ -100,7 +100,7 @@ PATHS = {}                 # name -> source path dict (for boss bodies)
 
 
 FIELDS = ("x", "alt", "depth")
-FIG8_POINTS = 16           # keys generated per figure-8 lap
+FIG8_POINTS = 32           # keys generated per figure-8 lap
 
 
 def expand_figure8(name, k):
@@ -123,7 +123,16 @@ def expand_figure8(name, k):
     "near_width" (0..1, default 1) narrows the lobes towards the near tip:
     the side-to-side swing is scaled from 1 at `far` down to near_width at
     `near`. 0 makes the near tip a straight dive at the player that turns
-    back at the centre instead of sweeping across the screen."""
+    back at the centre instead of sweeping across the screen.
+
+    "near_linger" (0.2..1, default 1, near_far only) shortens the time
+    spent close up: depth = near + (far-near) * ((1+cos a)/2)^near_linger,
+    so below 1 the near tip becomes a sharp turn instead of a slow arc.
+    "dive_x" moves the near tip sideways (blended in towards the near tip,
+    so the far tip stays at x 0 and laps still join up).
+
+    Several figure8 keys in a row make varied laps: each starts at the far
+    tip at x 0, so if they share "far" and "alt_far" they join up."""
     import math
     f = k["figure8"]
     t0, period = k["t"], f.get("period", 120)
@@ -134,6 +143,9 @@ def expand_figure8(name, k):
     laps, flip = f.get("laps", 1), -1 if f.get("flip") else 1
     lobes = f.get("lobes", "near_far")
     near_width = f.get("near_width", 1)
+    linger, dive_x = f.get("near_linger", 1), f.get("dive_x", 0)
+    if not 0.2 <= linger <= 1:
+        raise LevelError(f"path {name}: figure8 near_linger must be 0.2..1")
     if not 0 <= near_width <= 1:
         raise LevelError(f"path {name}: figure8 near_width must be 0..1")
     if lobes not in ("near_far", "left_right"):
@@ -145,12 +157,13 @@ def expand_figure8(name, k):
     for i in range(FIG8_POINTS * laps + 1):
         a = 2 * math.pi * i / FIG8_POINTS
         if lobes == "near_far":
-            x, depth = width * math.sin(2 * a), mid + half * math.cos(a)
+            g = max(0.0, (1 + math.cos(a)) / 2) ** linger
+            x, depth = width * math.sin(2 * a), near + (far - near) * g
         else:
             x, depth = width * math.sin(a), mid + half * math.sin(2 * a)
         u = (far - depth) / (far - near)          # 0 far .. 1 near
         x *= 1 - (1 - near_width) * u * u
-        keys.append({"t": t0 + period * i / FIG8_POINTS, "x": flip * x,
+        keys.append({"t": t0 + period * i / FIG8_POINTS, "x": flip * x + dive_x * u * u,
                      "alt": alt_far + (alt_near - alt_far) * u, "depth": depth})
     return keys
 
@@ -162,6 +175,15 @@ def path_keys(name, p):
     for k in p.get("keys", []):
         keys += expand_figure8(name, k) if "figure8" in k else [k]
     keys.sort(key=lambda k: k["t"])
+    # back-to-back figure 8s: the end of one is the start of the next
+    dedup = []
+    for k in keys:
+        if dedup and abs(dedup[-1]["t"] - k["t"]) < 1e-9:
+            if any(abs(dedup[-1].get(f, 0) - k.get(f, 0)) > 1e-6 for f in FIELDS):
+                raise LevelError(f"path {name}: two different keys at t={k['t']}")
+            continue
+        dedup.append(k)
+    keys = dedup
     if not keys or keys[0]["t"] != 0:
         raise LevelError(f"path {name}: keys must start at t=0")
     span = round(keys[-1]["t"]) + 1

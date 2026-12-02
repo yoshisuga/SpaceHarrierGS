@@ -176,13 +176,43 @@
         {
           "t": 16,
           "figure8": {
+            "far": 10,
+            "alt_far": 95,
+            "near_width": 0,
+            "near_linger": 0.4,
             "period": 110,
             "width": 20,
             "near": 0,
-            "near_width": 0,
+            "alt_near": 50
+          }
+        },
+        {
+          "t": 126,
+          "figure8": {
             "far": 10,
-            "alt_near": 50,
-            "alt_far": 95
+            "alt_far": 95,
+            "near_width": 0,
+            "near_linger": 0.4,
+            "period": 96,
+            "width": 26,
+            "near": 0,
+            "alt_near": 45,
+            "flip": true,
+            "dive_x": -10
+          }
+        },
+        {
+          "t": 222,
+          "figure8": {
+            "far": 10,
+            "alt_far": 95,
+            "near_width": 0,
+            "near_linger": 0.4,
+            "period": 124,
+            "width": 14,
+            "near": 2,
+            "alt_near": 60,
+            "dive_x": 10
           }
         }
       ],
@@ -190,6 +220,16 @@
       "bursts": [
         {
           "t": 38,
+          "count": 4,
+          "every": 3
+        },
+        {
+          "t": 145,
+          "count": 4,
+          "every": 3
+        },
+        {
+          "t": 247,
           "count": 4,
           "every": 3
         }
