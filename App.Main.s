@@ -135,6 +135,7 @@ Taille          equ  16
             jsr    SetBorder
             rep    #$20
             jsr    CompileSprites
+            jsr    BuildDamier       ; faster checkerboard code (banks $55-$57)
 
             sep    #$20
             lda    #$04              ; border 4 = setting palettes
@@ -345,26 +346,20 @@ Taille          equ  16
             lda    TBA,x
             tay
 
-            ; X = IMAGE frame offset (scroll position)
+            ; The scroll position's checkerboard routine (BuildDamier):
+            ; immediate data, so no IMAGE reads at draw time
             lda    Coordonnee_X
             and    #$0007
             asl
+            asl
             tax
-            lda    Table_Damier,x
-            tax
-
-            ; Set DBR to IMAGE bank (must be AFTER reads from code bank)
+            lda    DmrAddr,x
+            sta    _dmrJsl+1
             sep    #$20
-            lda    #^IMAGE
-            pha
-            plb
+            lda    DmrAddr+2,x
+            sta    _dmrJsl+3
             rep    #$20
-
-            jsl    Damier_Rout
-
-            ; Restore DBR to code bank
-            phk
-            plb
+_dmrJsl     jsl    $000000            ; operand patched above
 
             ; Draw mountains — 14 rows above horizon, parallax at half speed
             ; Y = SHR address of (Ligne_Damier - 14)
@@ -5080,13 +5075,51 @@ _tebBurstCnt ds  2
 ; =====================================================================
 Print_Shape
             rep    #$30
+            ; One pass sorts the objects into a list per depth (slot order
+            ; within a depth), instead of scanning every slot at each of
+            ; the 16 depths. PsCnt: bytes used in each depth's list.
+            ldx    #30
+:psClr      stz    PsCnt,x
+            dex
+            dex
+            bpl    :psClr
+            ldx    #0
+:psSort     lda    ObjArray+S_Profondeur,x
+            cmp    #16
+            bcs    :psSortN         ; free ($FFFF) or out of range
+            asl
+            tay                     ; Y = depth * 2
+            lda    PsCnt,y
+            inc
+            inc
+            sta    PsCnt,y
+            clc
+            adc    PsBase,y         ; end of this depth's list
+            tay
+            txa
+            sta    PsList-2,y
+:psSortN    txa
+            clc
+            adc    #OBJ_SIZE
+            tax
+            cpx    #MAX_OBJECTS*OBJ_SIZE
+            bcc    :psSort
+
             lda    #15
             sta    _Profondeur
-
-:psDepth    ldx    #0
-:psObj      lda    ObjArray+S_Profondeur,x
-            cmp    _Profondeur
-            BNEL   :psNextO
+:psDepth    lda    _Profondeur
+            asl
+            tay
+            lda    PsCnt,y
+            BEQL   :psDepthN        ; nothing at this depth
+            clc
+            adc    PsBase,y
+            sta    _psEnd
+            lda    PsBase,y
+            sta    _psPos
+:psItem     ldy    _psPos
+            lda    PsList,y
+            tax
             ; This object is at the current depth — render it
             stx    _Exploreur
 
@@ -5546,16 +5579,25 @@ Print_Shape
 :psSkip8    rep    #$30
 
 :psSkip     ldx    _Exploreur
-:psNextO    txa
-            clc
-            adc    #OBJ_SIZE
-            tax
-            cpx    #MAX_OBJECTS*OBJ_SIZE
-            BCCL   :psObj
-            dec    _Profondeur
-            lda    _Profondeur
+:psNextO    lda    _psPos
+            inc
+            inc
+            sta    _psPos
+            cmp    _psEnd
+            BCCL   :psItem
+:psDepthN   dec    _Profondeur
             BPLL   :psDepth
             rts
+
+; Print_Shape's per-depth object lists: depth d's list at PsList + PsBase[d]
+PsCnt       ds     32
+PsBase      da     0*MAX_OBJECTS*2,1*MAX_OBJECTS*2,2*MAX_OBJECTS*2,3*MAX_OBJECTS*2
+            da     4*MAX_OBJECTS*2,5*MAX_OBJECTS*2,6*MAX_OBJECTS*2,7*MAX_OBJECTS*2
+            da     8*MAX_OBJECTS*2,9*MAX_OBJECTS*2,10*MAX_OBJECTS*2,11*MAX_OBJECTS*2
+            da     12*MAX_OBJECTS*2,13*MAX_OBJECTS*2,14*MAX_OBJECTS*2,15*MAX_OBJECTS*2
+PsList      ds     16*MAX_OBJECTS*2
+_psPos      ds     2
+_psEnd      ds     2
 
 ; =====================================================================
 ; Draw_Shape — dispatch compiled sprite via TABLE_ROUT
@@ -6558,13 +6600,14 @@ DrawFileBlock
 ; address ranges before loading assets or compiling sprites into them.
 ; =====================================================================
 ClaimMemory
-            ; Allocate all game memory in banks $40-$54 (high banks, away from GS/OS)
-            ; Single block: $400000-$54FFFF = 21 banks ($150000 bytes);
+            ; Allocate all game memory in banks $40-$57 (high banks, away from GS/OS)
+            ; Single block: $400000-$57FFFF = 24 banks ($180000 bytes);
+            ; banks $55-$57 hold the checkerboard code (BuildDamier),
             ; bank $51 holds the level's sprite files (SPR_BUF),
             ; bank $52 enemy slots 2-3's built sprites, $53-$54 scenery slots
             pha                        ; result space (handle hi)
             pha                        ; result space (handle lo)
-            pea    $0015              ; size hi ($150000 = 21 × 64KB)
+            pea    $0018              ; size hi ($180000 = 24 × 64KB)
             pea    $0000              ; size lo
             lda    MyUserId
             pha                        ; user ID
@@ -6579,6 +6622,132 @@ ClaimMemory
 :ok1        pla                        ; discard handle lo
             pla                        ; discard handle hi
             rts
+
+; =====================================================================
+; BuildDamier — generate one checkerboard routine per scroll frame from
+; the IMAGE frames ENTER computed. FTA's compiled Damier_Rout reads every
+; word from IMAGE (LDA abs,X; STA dp); these hold the words as immediate
+; data and only load A when the value changes along the row:
+;   TYA / TCD, RAMRD+RAMWRT on, then per row: [LDA #v] STA dp ... and
+;   TDC / CLC / ADC #$A0 / TCD to the next row; DP 0, RAMRD+RAMWRT off, RTL.
+; Called like Damier_Rout: Y = horizon row's screen address, 16-bit A/X/Y.
+; Frame f's code goes in a 20 KB slot (DmrAddr); worst case is 19.6 KB.
+; =====================================================================
+DMR_SLOT    equ    $5000
+BuildDamier
+            rep    #$30
+            phd
+            lda    MyDirectPage
+            tcd
+            stz    _bdF
+:bdFrame    lda    _bdF
+            asl
+            asl
+            tax
+            lda    DmrAddr,x        ; output pointer (dp $30-$32)
+            sta    $30
+            lda    DmrAddr+2,x
+            sta    $32
+            lda    _bdF
+            asl
+            tax
+            lda    Table_Damier,x
+            sta    _bdSrc           ; IMAGE offset of this frame
+            ldy    #0               ; prologue
+:bdPro      lda    DmrPro,y
+            jsr    BdEmit8
+            iny
+            cpy    #DmrProEnd-DmrPro
+            bcc    :bdPro
+            stz    _bdRow
+:bdRowL     stz    _bdHave          ; A unknown at the start of a row
+            stz    _bdCol
+:bdWord     ldx    _bdSrc
+            ldal   IMAGE,x
+            inx
+            inx
+            stx    _bdSrc
+            ldx    _bdHave
+            beq    :bdLoad
+            cmp    _bdAcc
+            beq    :bdStore
+:bdLoad     sta    _bdAcc
+            inc    _bdHave
+            lda    #$A9             ; LDA #imm
+            jsr    BdEmit8
+            lda    _bdAcc
+            jsr    BdEmit16
+:bdStore    lda    #$85             ; STA dp
+            jsr    BdEmit8
+            lda    _bdCol
+            jsr    BdEmit8
+            lda    _bdCol
+            clc
+            adc    #2
+            sta    _bdCol
+            cmp    #128
+            bcc    :bdWord
+            inc    _bdRow
+            lda    _bdRow
+            cmp    #60
+            bcs    :bdEnd
+            ldy    #0               ; next row: DP += 160
+:bdAdv      lda    DmrAdv,y
+            jsr    BdEmit8
+            iny
+            cpy    #DmrAdvEnd-DmrAdv
+            bcc    :bdAdv
+            bra    :bdRowL
+:bdEnd      ldy    #0               ; epilogue
+:bdEpi      lda    DmrEpi,y
+            jsr    BdEmit8
+            iny
+            cpy    #DmrEpiEnd-DmrEpi
+            bcc    :bdEpi
+            lda    _bdF
+            inc
+            sta    _bdF
+            cmp    #8
+            BCCL   :bdFrame
+            pld
+            rts
+
+; BdEmit8 / BdEmit16 — write A's low byte / word at [$30] and advance
+BdEmit8     sep    #$20
+            sta    [$30]
+            rep    #$20
+            inc    $30
+            rts
+BdEmit16    sta    [$30]
+            inc    $30
+            inc    $30
+            rts
+
+DmrPro      hex    985B             ; TYA / TCD: DP = horizon row
+            hex    AF68C0E1         ; LDAL $E1C068
+            hex    093000           ; ORA #$30 (RAMRD + RAMWRT: DP writes go to bank $01)
+            hex    8F68C0E1         ; STAL $E1C068
+DmrProEnd
+DmrAdv      hex    7B18              ; TDC / CLC
+            hex    69A000            ; ADC #$A0
+            hex    5B                ; TCD
+DmrAdvEnd
+DmrEpi      hex    A900005B          ; LDA #0 / TCD
+            hex    AF68C0E1          ; LDAL $E1C068
+            hex    29CFFF            ; AND #$FFCF
+            hex    8F68C0E1          ; STAL $E1C068
+            hex    6B                ; RTL
+DmrEpiEnd
+; (Merlin evaluates left to right, with no precedence: write the sums out)
+DmrAddr     adrl   $550000,$555000,$55A000
+            adrl   $560000,$565000,$56A000
+            adrl   $570000,$575000
+_bdF        ds     2
+_bdSrc      ds     2
+_bdRow      ds     2
+_bdCol      ds     2
+_bdHave     ds     2
+_bdAcc      ds     2
 
 ; =====================================================================
 ; SHR_Init — enable Super Hi-Res, clear screen.

@@ -74,7 +74,8 @@ local function find()
         for i = 3, 16 do
           if sp:read_u8(a + i - 1) ~= sig[i] then ok = false; break end
         end
-        if ok then return a end
+        -- the code segment starts on a bank: skips stale copies of the table
+        if ok and ((a - syms.Decalage_Y) & 0xFFFF) == 0 then return a end
       end
     end
   end

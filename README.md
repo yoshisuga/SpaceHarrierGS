@@ -6,7 +6,7 @@ The program is now a GS/OS program and should work on a ROM 3 Apple IIGS, which 
 
 ## Requirements
 
-The game uses memory banks `$40`-`$54`, so it needs a IIGS with RAM through bank `$54` (about 5.4 MB); it is developed and tested with 8 MB.
+The game uses memory banks `$40`-`$57`, so it needs a IIGS with RAM through bank `$57` (about 5.6 MB); it is developed and tested with 8 MB.
 
 ## Development
 

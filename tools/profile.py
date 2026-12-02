@@ -32,6 +32,18 @@ def main():
     base = int(lines[0].split()[1], 16)
     secs = float(lines[1].split()[1])
     total = int(lines[2].split()[1])
+    steps = frames = None
+    if lines[3].startswith("steps"):
+        steps = int(lines[3].split()[1])
+        lines = lines[:3] + lines[4:]
+    if lines[3].startswith("frames"):
+        frames = int(lines[3].split()[1])
+        lines = lines[:3] + lines[4:]
+    if frames:
+        print(f"{frames} game frames in {secs:.2f} emulated s: {frames / secs:.2f} frames/s")
+    if steps is not None:
+        print(f"{steps} level steps in {secs:.2f} emulated s ({steps / secs:.2f} per second; "
+              "the level advances with time, not frames)")
     buckets = {}
     for l in lines[3:]:
         if not l.strip():

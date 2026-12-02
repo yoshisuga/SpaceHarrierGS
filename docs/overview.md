@@ -15,9 +15,9 @@ All code is in `App.Main.s` unless noted. Other docs:
 
 ## 1. Memory Map
 
-The game claims banks `$40`-`$54` from GS/OS (`ClaimMemory`), so it needs
-RAM through bank `$54` (about 5.4 MB). It is tested with 8 MB, where
-banks `$55`-`$7F` are still free.
+The game claims banks `$40`-`$57` from GS/OS (`ClaimMemory`), so it needs
+RAM through bank `$57` (about 5.6 MB). It is tested with 8 MB, where
+banks `$58`-`$7F` are still free.
 
 | Address | Contents |
 |---|---|
@@ -28,7 +28,7 @@ banks `$55`-`$7F` are still free.
 | `$438000` | `LEVEL_BASE`: the level file `LEVELS/L1.LVL` (max 32 KB) |
 | `$440000`, `$450000` | Music files at load time (temporary; overwritten) |
 | `$44F100` | `TABLE_ROUT`: JML dispatch table, 448 entries x 4 bytes |
-| `$450000` | `Damier_Rout` / `TSB_Rout`: compiled checkerboard; `$45FF00` SCB buffer |
+| `$450000` | `Damier_Rout` / `TSB_Rout`: FTA's compiled checkerboard (no longer called: see `$550000`); `$45FF00` SCB buffer |
 | `$460000` | `Clear_Rout`: compiled screen clear |
 | `$470000` | `Man_Rout`: compiled Harrier (19 frames) |
 | `$480000` | `Mountain_Rout` |
@@ -42,6 +42,7 @@ banks `$55`-`$7F` are still free.
 | `$510000` | `SPR_BUF`: 4 x 16 KB `.SPR` load buffers |
 | `$520000` | Enemy slots 2-3 built code |
 | `$530000`, `$540000` | Scenery slots 0-1, 2-3 built code |
+| `$550000`-`$57FFFF` | `BuildDamier`'s checkerboard routines, one per scroll position, 20 KB apart (`DmrAddr`) |
 
 Bank `$4A` (the old `ROUT1`) is free.
 
@@ -90,7 +91,7 @@ bits of `$C034`):
 | 5 | Scroll | Lateral (`V_X` shifts the camera and every object) and forward (`Coordonnee_Y`) |
 | 6 | Clear | `ClearRows` / `ClearSpan`: only rows drawn last frame |
 | 7 | SCBs | `SetupDamierSCB`, `SetupSkySCB` |
-| 8 | Backdrop | `Damier_Rout` (checkerboard), `Mountain_Rout` |
+| 8 | Backdrop | Checkerboard (`BuildDamier`'s routine for the scroll position), `Mountain_Rout` |
 | 9 | `Print_Shape` | Objects back to front, player collision checks |
 | 10 | Harrier | Self-modified `JSL TABLE_ROUT+4` for the current frame |
 | 11 | Overlays | `UpdateFPS` (F toggles), `UpdateText` (level messages) |
@@ -299,13 +300,27 @@ checks: a few seconds) build `test/test.hdv` (System 6 with the game as
 ./appulator apple2gs -window -nomaximize -nodebug -ramsize 8M -sl7 cffa2 -hard1 test/test.hdv
 ```
 
+### Profiling
+
+```bash
+tools/play.sh levels/demo_showcase.json
+tools/profile.sh 15 test/play.2mg 250    # seconds, disk, start at LevelStep
+```
+
+`tools/profile.sh` runs the game in MAME and prints the frame rate (game
+frames counted from `_fpsFrames`) and a table of memory accesses per
+routine. The level advances with time, not frames, so its step rate is
+no frame rate. Access counts are not time: a write to the shadowed
+screen (`TSBRows`, `TSBSpan`) costs a 1 MHz cycle, so the copy to the
+display takes far more of each frame than its share of accesses suggests.
+
 ### 65816 / Merlin32 Pitfalls
 
 **STA dp,Y does not exist.** The 65816 has `STA dp,X` but no `STA dp,Y`. Merlin32 silently assembles `sta $00,y` as `STA abs,Y` ($99), which stores to `DBR:$0000+Y` — the start of the data bank, NOT `DP+Y`. FTA's original code worked because ProDOS 8 sets DP=$0000, making absolute $0000+Y identical to DP+Y. Under GS/OS, DP is assigned by the OS (not $0000), so this silently corrupts memory. **Always use X for DP-indexed stores.**
 
 **Merlin32 MX tracking is linear, not flow-aware.** Merlin tracks REP/SEP sequentially through the source file, ignoring branches. If a `bne :skip` jumps over a `rep #$20`, Merlin still sees the REP and thinks subsequent code at `:skip` is 16-bit — but the CPU is still 8-bit. This causes wrong operand sizes, misaligning all following instructions. **Fix**: use `mx` directives at branch targets, or do all mode switches before any branches.
 
-**Expression evaluation is left-to-right.** `TABLE_ROUT+1*4` evaluates as `(TABLE_ROUT+1)*4`, not `TABLE_ROUT+4`. Use parentheses or pre-compute offsets.
+**Expression evaluation is left-to-right.** `TABLE_ROUT+1*4` evaluates as `(TABLE_ROUT+1)*4`, not `TABLE_ROUT+4`. Use parentheses or pre-compute offsets. (`adrl $550000+2*DMR_SLOT` once sent `BuildDamier`'s third routine into bank 0 and crashed at startup.)
 
  — Critical Overlaps to Avoid
 

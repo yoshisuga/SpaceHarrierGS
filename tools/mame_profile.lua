@@ -8,16 +8,19 @@
 -- Env: PROFILE_SYMS  "Decalage_Y=HEX,LevelStep=HEX" (tools/syms.py)
 --      PROFILE_SECS  emulated seconds to profile (default 4)
 --      PROFILE_OUT   output path
+--      PROFILE_FROM  LevelStep to start at (default 20)
 
 local syms = {}
 for k, v in string.gmatch(os.getenv("PROFILE_SYMS") or "", "([%w_]+)=(%x+)") do
   syms[k] = tonumber(v, 16)
 end
 local secs = tonumber(os.getenv("PROFILE_SECS") or "4")
+local from = tonumber(os.getenv("PROFILE_FROM") or "20")
 local sig = { 56, 44, 34, 28, 22, 18, 15, 12, 10, 8, 6, 5, 4, 3, 2, 1 }
-local sp, base, cpu, t0
+local sp, base, cpu, t0, step0
 local hist, total = {}, 0
 local taps = {}
+local frames = 0     -- game frames: writes to _fpsFrames' low byte (UpdateFps incs it each frame)
 local nextSearch = 30
 
 local function find()   -- expansion RAM only (never touch I/O)
@@ -29,7 +32,8 @@ local function find()   -- expansion RAM only (never touch I/O)
         for i = 3, 16 do
           if sp:read_u8(a + i - 1) ~= sig[i] then ok = false; break end
         end
-        if ok then return a end
+        -- the code segment starts on a bank: skips stale copies of the table
+        if ok and ((a - syms.Decalage_Y) & 0xFFFF) == 0 then return a end
       end
     end
   end
@@ -51,13 +55,19 @@ local function install()
     taps[#taps + 1] = sp:install_read_tap(r[1], r[2], "prof_r" .. i, function() count() end)
     taps[#taps + 1] = sp:install_write_tap(r[1], r[2], "prof_w" .. i, function() count() end)
   end
+  if syms._fpsFrames then
+    local a = base + syms._fpsFrames
+    taps[#taps + 1] = sp:install_write_tap(a, a, "prof_frames", function(_, data)
+      if data ~= 0 then frames = frames + 1 end
+    end)
+  end
 end
 
 sub = emu.add_machine_frame_notifier(function()
   local now = manager.machine.time.seconds
   sp = sp or manager.machine.devices[":maincpu"].spaces["program"]
   cpu = cpu or manager.machine.devices[":maincpu"]
-  if now > 400 then print("PROFILE TIMEOUT"); manager.machine:exit(); return end
+  if now > 600 then print("PROFILE TIMEOUT"); manager.machine:exit(); return end
   if not base then
     if now < nextSearch then return end
     local a = find()
@@ -68,8 +78,9 @@ sub = emu.add_machine_frame_notifier(function()
   end
   if not t0 then
     -- start once the level has been running a little while
-    if sp:read_u16(base + syms.LevelStep) < 20 then return end
+    if sp:read_u16(base + syms.LevelStep) < from then return end
     t0 = now
+    step0 = sp:read_u16(base + syms.LevelStep)
     install()
     print(string.format("PROFILE start at %.1fs", now))
     return
@@ -77,7 +88,10 @@ sub = emu.add_machine_frame_notifier(function()
   if now - t0 >= secs then
     for _, t in ipairs(taps) do t:remove() end
     local f = assert(io.open(os.getenv("PROFILE_OUT"), "w"))
-    f:write(string.format("base %06X\nseconds %.3f\ntotal %d\n", base, now - t0, total))
+    local steps = sp:read_u16(base + syms.LevelStep) - step0
+    f:write(string.format("base %06X\nseconds %.3f\ntotal %d\nsteps %d\nframes %d\n", base, now - t0, total, steps, frames))
+    print(string.format("PROFILE %d level steps in %.1fs (%.2f per second)", steps, now - t0,
+                        steps / (now - t0)))
     for pc, n in pairs(hist) do f:write(string.format("%06X %d\n", pc, n)) end
     f:close()
     print(string.format("PROFILE done: %d accesses in %.1fs", total, now - t0))
