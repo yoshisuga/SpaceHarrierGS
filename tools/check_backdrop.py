@@ -36,11 +36,12 @@ def load(name):
 
 
 def expected(data, cx):
-    """Screen band (14 rows x 256 pixels) of palette indices for camera x."""
-    pos = ((cx & 0xFFFF) >> 1 & 0xFF)
-    base = (pos >> 1) + (backdrop.FRAME if pos & 1 else 0)
-    return [[(data[base + r * 256 + x // 2] >> (0 if x & 1 else 4)) & 15 for x in range(256)]
-            for r in range(14)]
+    """Screen band (14 rows x 256 pixels) of palette indices for camera x:
+    the picture (frame 1) from pixel (cx / 2) & 255 on. Built from frame 1
+    only, so a wrongly shifted frame 2 (odd positions) fails."""
+    pos = (cx & 0xFFFF) >> 1 & 0xFF
+    f1 = backdrop.unpack(data)
+    return [[f1[r][(pos + x) % backdrop.WIDTH] for x in range(256)] for r in range(14)]
 
 
 def fit(img, band, top):
@@ -68,13 +69,15 @@ def main():
     shots = [s for s in shots if s.get("type") == "shot"]
     bad = 0
     for s in shots:
+        if s["step"] not in by_step:
+            continue
         want = by_step[s["step"]]["backdrop"]
         img = Image.open(os.path.join(snapdir, f"{s['index']:04d}.png")).convert("RGB")
         scores = {n: fit(img, expected(data[n], s["cx"]), s["ligne"] - 14) for n in names}
         best = max(scores, key=scores.get)
         ok = best == want and scores[want] >= 0.95
         bad += not ok
-        print(f"step {s['step']:4d} want {want:10s} " +
+        print(f"step {s['step']:4d} cx {s['cx'] & 0xFFFF:5d} want {want:10s} " +
               "  ".join(f"{n} {v:.3f}" for n, v in scores.items()) + ("" if ok else "  FAIL"))
     print(f"{len(shots)} snapshots, {bad} backdrop failure(s)")
     sys.exit(1 if bad else 0)

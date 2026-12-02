@@ -8,7 +8,8 @@ Usage:
     output_mount: output path (default: MOUNT)
 
 The tool reads Frame 1 from the PNG and auto-generates Frame 2
-(shifted 1 pixel right, with wrapping) for smooth parallax scrolling.
+(shifted 1 pixel left, with wrapping, as in FTA's MOUNT) for smooth
+parallax scrolling. (tools/backdrop.py does the same for new backdrops.)
 
 Edit workflow:
     1. Run mount2png.py to export → mount_frame1.png
@@ -102,13 +103,9 @@ def frame_to_bytes(pixels):
 
 
 def shift_frame(pixels):
-    """Generate Frame 2 by shifting Frame 1 right by 1 pixel (with wrap)."""
-    shifted = []
-    for row in pixels:
-        # Shift right: last pixel wraps to first position
-        shifted_row = [row[-1]] + row[:-1]
-        shifted.append(shifted_row)
-    return shifted
+    """Generate Frame 2 by shifting Frame 1 left by 1 pixel (with wrap), as
+    in FTA's MOUNT: the engine shows it for odd pixel positions."""
+    return [row[1:] + row[:1] for row in pixels]
 
 
 def main():
@@ -140,7 +137,7 @@ def main():
 
     print(f"Wrote {len(mount_data)} bytes to {output_path}")
     print(f"  Frame 1: bytes 0x0000-0x{FRAME_SIZE-1:04X}")
-    print(f"  Frame 2: bytes 0x{FRAME_SIZE:04X}-0x{len(mount_data)-1:04X} (auto-shifted)")
+    print(f"  Frame 2: bytes 0x{FRAME_SIZE:04X}-0x{len(mount_data)-1:04X} (auto-shifted left)")
 
 
 if __name__ == '__main__':

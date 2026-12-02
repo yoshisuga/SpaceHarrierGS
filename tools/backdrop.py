@@ -14,8 +14,10 @@ on every sky row: palette entries 1-3, 5-13 and 15 (0, 4 and 14 are sky
 colours there). Bosses with damage colours change entries 12 and 13.
 
 The packed file is the engine's MOUNT layout: two frames of 14 rows x 256
-bytes (2 pixels per byte), the second shifted one pixel right for
-half-byte scrolling: 7168 bytes. Sky is packed as colour 4, not 0 (both
+bytes (2 pixels per byte), the second shifted one pixel left (as in
+FTA's MOUNT) for the odd pixel positions: 7168 bytes. The engine draws
+frame 2 from the same byte for camera pixel p = 2b + 1 as frame 1 for
+p = 2b, so frame 2 must start one pixel further along. Sky is packed as colour 4, not 0 (both
 show the sky): a 512-byte block of zeros is stored sparse on the disk
 image, and those blocks read back as the boot block, not zeros.
 """
@@ -76,7 +78,7 @@ def pack(rows):
                 hi, lo = row[2 * b] or SKY, row[2 * b + 1] or SKY
                 d[r * ROW_BYTES + b] = (hi << 4) | lo
         return d
-    shifted = [[row[-1]] + row[:-1] for row in rows]
+    shifted = [row[1:] + row[:1] for row in rows]     # one pixel left
     return bytes(frame(rows) + frame(shifted))
 
 

@@ -55,7 +55,7 @@ drawn by `tools/demos/backdrops.py`.
 | | |
 |---|---|
 | Memory | bank `$40`: backdrop *n* at `$400000 + n * $2000` (0 = FTA's `MOUNT`, 1-6 = the level's), 7 KB each; the font follows at `$40F000` |
-| File | FTA's `MOUNT` layout: two frames of 14 rows x 256 bytes (2 pixels per byte), the second shifted one pixel right; 7168 bytes |
+| File | FTA's `MOUNT` layout: two frames of 14 rows x 256 bytes (2 pixels per byte), the second shifted one pixel left for odd pixel positions; 7168 bytes |
 | Level file | header word at offset 16: offset of the backdrop table (0 = none): count, then GS/OS paths (length word + `BACK/NAME.BD`) |
 | Event | BACKDROP (opcode 11, 6 bytes): backdrop number, pad |
 
