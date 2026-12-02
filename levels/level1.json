@@ -1,33 +1,18 @@
 {
-  "name": "Engine test",
+  "name": "Level 1",
   "theme": 0,
   "speed": 16,
+  "paths": {
+    "far_cross_then_dive": {
+      "keys": [ { "t": 0,  "x": -80, "alt": 255, "depth": 6 },
+                { "t": 40, "x": 66,  "alt": 255, "depth": 6 },
+                { "t": 64, "x": -40, "alt": 0,   "depth": 0 } ],
+      "loop": null
+    }
+  },
   "events": [
-    { "dist": 0, "op": "ambient", "density": 12, "spread": 64,
-      "mix": [ { "type": "tree", "weight": 3 },
-               { "type": "bush", "weight": 2 },
-               { "type": "rock", "weight": 1, "alt": [56, 87] } ] },
-
-    { "dist": 40, "op": "place", "type": "tree", "x": -48 },
-    { "dist": 40, "op": "place", "type": "tree", "x":  48 },
-
-    { "dist": 80, "op": "ambient", "density": 0 },
-    { "dist": 90, "op": "place", "type": "tree", "x": -96, "indestructible": true },
-    { "dist": 90, "op": "place", "type": "tree", "x": -48, "indestructible": true },
-    { "dist": 90, "op": "place", "type": "bush", "x":   0 },
-    { "dist": 90, "op": "place", "type": "tree", "x":  48, "indestructible": true },
-    { "dist": 90, "op": "place", "type": "tree", "x":  96, "indestructible": true },
-
-    { "dist": 110, "op": "place", "type": "rock", "x": -30, "alt": 70 },
-    { "dist": 118, "op": "place", "type": "rock", "x":  30, "alt": 70 },
-
-    { "dist": 140, "op": "speed", "speed": 24 },
-    { "dist": 140, "op": "ambient", "density": 24, "spread": 96,
-      "mix": [ { "type": "bush", "weight": 1 } ] },
-    { "dist": 200, "op": "theme", "theme": 1 },
-
-    { "dist": 300, "op": "speed", "speed": 16 },
-    { "dist": 300, "op": "theme", "theme": 0 },
-    { "dist": 400, "op": "loop" }
+    { "dist": 3, "op": "wave", "type": "ship", "path": "far_cross_then_dive",
+      "count": 6, "interval": 5 },
+    { "dist": 110, "op": "loop" }
   ]
 }
