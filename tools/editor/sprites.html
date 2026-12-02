@@ -156,7 +156,7 @@ async function loadTypes(select) {
     const d = document.createElement("div");
     d.className = "type" + (t.name === select ? " sel" : "");
     d.innerHTML = `<b>${t.name}</b><span class="badge ${t.kind}">${t.kind}</span>` +
-      `<small>${t.size[0]}×${t.size[1]} · ${t.depths} depths${t.anim ? " · anim" : ""} · ${t.flags.join(", ") || "no flags"}${t.imported ? "" : " · FTA art (sizes only)"}</small>`;
+      `<small>${t.size[0]}×${t.size[1]} · ${t.depths} depths${t.anim ? " · anim" : ""} · ${t.flags.join(", ") || "no flags"}${t.imported ? "" : t.drawn ? " · from build/SPR" : " · FTA art: sizes only"}</small>`;
     d.onclick = () => openType(t.name);
     box.appendChild(d);
   }

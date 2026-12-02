@@ -87,9 +87,11 @@ def frames_png(frames, data):
 
 
 def atlas(key):
-    """(png or None, layout [[x, w, h]...]) for a sprite. Art is drawn only
-    for types imported as PNG frames (sprites/<name>/NN.png); everything
-    else is drawn as outlined boxes of the engine's sizes."""
+    """(png or None, layout [[x, w, h]...]) for a sprite. Drawn with art:
+    types imported as PNG frames (sprites/<name>/NN.png), and scenery types
+    from their packed build file (build/SPR, made by ./build.sh). Enemy
+    types made from the FTA/arcade files and the dragon stay outlined boxes
+    of the engine's sizes (import your own art to see them drawn)."""
     if key in _atlas:
         return _atlas[key]
     reg = sprites.registry()
@@ -98,6 +100,9 @@ def atlas(key):
         if "source_frames" in t and all(os.path.exists(p) for p in sprites.frame_paths(t)):
             tp, data = sprites.pixels_from_frames(t)
             res = frames_png([(f["offset"], f["rows"], f["bytes"]) for f in tp["frames"]], data)
+        elif t.get("kind") == "scenery" and os.path.exists(spr_path(t)):
+            u = sprites.unpack(open(spr_path(t), "rb").read())
+            res = frames_png([(f["offset"], f["rows"], f["bytes"]) for f in u["frames"]], u["data"])
         else:
             res = (None, [[0, 2 * f["bytes"], f["rows"]] for f in t["frames"]])
     else:
@@ -105,6 +110,10 @@ def atlas(key):
         res = (None, [[0, 2 * nb, r] for _, r, nb in levelsim.dragon_frames()[nat]])
     _atlas[key] = res
     return res
+
+
+def spr_path(t):
+    return os.path.join(ROOT, "build", "SPR", t["file"])
 
 
 def sprite_info(src):
@@ -166,7 +175,7 @@ def png_data_url(rows):
     from PIL import Image
     h, w = len(rows), len(rows[0])
     im = Image.new("RGBA", (w, h))
-    im.putdata([(0, 0, 0, 0) if c == sprites.CLEAR else sprites.PALETTE[c] + (255,)
+    im.putdata([(0, 0, 0, 0) if c == sprites.CLEAR or GAME_PAL[c] is None else rgb(GAME_PAL[c])
                 for row in rows for c in row])
     buf = io.BytesIO()
     im.save(buf, "PNG")
@@ -178,7 +187,8 @@ def sprite_list():
     out = []
     for name, t in sprites.registry().items():
         f0 = t["frames"][t["anim_frames"]]
-        out.append({"name": name, "kind": t.get("kind", "enemy"), "file": t["file"],
+        drawn = "source_frames" in t or (t.get("kind") == "scenery" and os.path.exists(spr_path(t)))
+        out.append({"name": name, "kind": t.get("kind", "enemy"), "file": t["file"], "drawn": drawn,
                     "depths": t["depths"], "anim": t["anim_frames"], "flags": t["flags"],
                     "size": [2 * f0["bytes"], f0["rows"]], "frames": len(t["frames"]),
                     "imported": "source_frames" in t, "source": t.get("source_image"),
@@ -206,6 +216,13 @@ def sprite_frames(name):
     rows = None
     if "source_frames" in t:
         rows = [sprites.read_frame_png(p) for p in sprites.frame_paths(t)]
+    elif t.get("kind") == "scenery" and os.path.exists(spr_path(t)):
+        u = sprites.unpack(open(spr_path(t), "rb").read())
+        rows = []
+        for f in u["frames"]:
+            b = u["data"][f["offset"]:f["offset"] + f["rows"] * f["bytes"]]
+            rows.append([[n for v in b[r * f["bytes"]:(r + 1) * f["bytes"]] for n in (v >> 4, v & 15)]
+                         for r in range(f["rows"])])
     frames = []
     for i, f in enumerate(t["frames"]):
         frames.append({"w": 2 * f["bytes"], "h": f["rows"],

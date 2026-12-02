@@ -192,6 +192,10 @@ function drawObj(o, f, label) {
               : SLOTCOL[[0x83,0x84,0x85,0x8A].indexOf(nat)]) || "#fff";
     g.fillStyle = c + "55"; g.fillRect(px, py, w, h);
     g.strokeStyle = c; g.lineWidth = 1; g.strokeRect(px + .5, py + .5, w - 1, h - 1);
+    if (w >= 14 && h >= 8) {
+      g.font = "6px ui-monospace, monospace"; g.fillStyle = c;
+      g.fillText(s.key.replace("dragon_", ""), px + 2, py + h - 2, w - 3);
+    }
   }
   if (label) {
     g.font = "6px ui-monospace, monospace"; g.fillStyle = "#fff";
