@@ -180,8 +180,9 @@ def nearest(rgb, allowed):
     return best
 
 
-def load_source(path, key=None):
-    """An image as RGBA, background made transparent, cropped to the art."""
+def load_source(path, key=None, crop=True):
+    """An image as RGBA, background made transparent, cropped to the art
+    (crop=False: uncropped, and the art's box)."""
     Image = _img()
     im = Image.open(path).convert("RGBA")
     px = im.load()
@@ -196,7 +197,7 @@ def load_source(path, key=None):
     box = im.getbbox()
     if not box:
         raise SpriteError(f"{path}: nothing left after removing the background")
-    return im.crop(box)
+    return im.crop(box) if crop else (im, box)
 
 
 def depth_sizes(w0, h0, depths):
@@ -340,10 +341,27 @@ def plan_import(name, image, width=64, height=None, depths=None, anim=(), anim_s
     sizes = depth_sizes(width, height, depths)
     frames = []
     if anim:
-        srcs = [src] + [load_source(a, key) for a in anim]
+        full = [load_source(a, key, crop=False) for a in [image] + list(anim)]
+        if len({im.size for im, _ in full}) == 1:
+            # same canvas: crop every pose by the box around all of them, so
+            # a smaller pose stays smaller and in place (not stretched)
+            boxes = [b for _, b in full]
+            u = (min(b[0] for b in boxes), min(b[1] for b in boxes),
+                 max(b[2] for b in boxes), max(b[3] for b in boxes))
+            mb = boxes[0]
+            sx, sy = sizes[0][0] / (mb[2] - mb[0]), sizes[0][1] / (mb[3] - mb[1])
+            aw = max(4, int(round((u[2] - u[0]) * sx / 2)) * 2)
+            ah = max(2, int(round((u[3] - u[1]) * sy)))
+            srcs = [im.crop(u) for im, _ in full]
+        else:
+            print("note: animation images differ in size from the main image: each is "
+                  "cropped and scaled on its own (draw them on the same canvas to keep "
+                  "poses aligned)")
+            aw, ah = sizes[0]
+            srcs = [im.crop(b) for im, b in full]
         # spread the images over the engine's 4 ping-pong frames
         pick = [srcs[round(i * (len(srcs) - 1) / (ANIM_FRAMES - 1))] for i in range(ANIM_FRAMES)]
-        frames += [render(s, sizes[0][0], sizes[0][1], allowed) for s in pick]
+        frames += [render(s, aw, ah, allowed) for s in pick]
     frames += [render(src, w, h, allowed) for w, h in sizes]
     t = {"name": name, "kind": kind, "file": file or (name.upper()[:8] + ".SPR"),
          "source_frames": name,
