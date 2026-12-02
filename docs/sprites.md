@@ -19,6 +19,41 @@ level uses the same set).
 - A wave's `type` must be one of the level's `enemies` (the compiler says
   so otherwise).
 
+## Importing a new enemy from an image
+
+```
+python3 tools/sprites.py import drone sprites/src/drone.png --width 64 \
+        --anim sprites/src/drone_b.png sprites/src/drone_c.png
+```
+
+Takes any image (PNG with transparency, or a solid background: the
+top-left pixel's colour, or `--key RRGGBB`), crops it to the art and makes
+every size the engine needs:
+
+- **Depth sizes:** `--depths` (default 15) sizes from `--width` pixels at
+  depth 0 down, scaled like the engine's perspective (`Decalage_Y`) so the
+  enemy keeps its world size at every depth. The height follows the image,
+  corrected for the IIgs's taller pixels (or `--height`). Each size is
+  shrunk from the original (area average), not from the previous size.
+- **Colours:** each pixel goes to the nearest of the 13 sprite-safe palette
+  colours (`--colours 1,2,5,...` to limit them). The report lists the
+  colours used and what else on screen shares them.
+- **Animation:** `--anim` images (with the main image) are spread over the
+  engine's 4 depth-0 animation frames (played 0,1,2,3,3,3,2,1). A type has
+  16 frames at most, so with animation it gets 12 depth sizes.
+- **Output:** `sprites/<name>/00.png`.. one PNG per frame at game size (edit
+  them by hand if a small size needs touching up: the packer reads these
+  PNGs), `sprites/<name>/preview.png` (every frame at 3x on sky and
+  ground) and `sprites/<name>.json`. `--force` replaces an existing type.
+  `python3 tools/sprites.py preview <name>` redraws the preview after edits.
+- **Size check:** the packed file must fit the 16 KB slot buffer; the
+  report estimates the built code (conservatively: the drone's estimate was
+  21 KB, it built to 13.9 KB) against the 32 KB slot.
+
+Then add the name to a level's `"enemies"` and run `./build.sh`.
+`sprites/src/drone*.png` is an original example; `levels/test_import.json`
+flies it in MAME.
+
 ## Sprite types: `sprites/<name>.json`
 
 ```json
@@ -31,10 +66,11 @@ level uses the same set).
 | Field | Meaning |
 |---|---|
 | `file` | the packed file on disk (`/s/SPR/<file>`): up to 8 capitals/digits + `.SPR` |
-| `source_shp` | where the pixels come from (an FTA `.SHP`, relative to the asset folder `build.sh` uses) |
+| `source_frames` | folder under `sprites/` with one PNG per frame (`00.png`...), as written by `import` |
+| `source_shp` | or: an FTA `.SHP` (relative to the asset folder `build.sh` uses); `frames` then also give each frame's `offset` |
 | `frames` | up to 16: first the animation frames, then one per depth, largest (depth 0) first. `offset` into the pixel data, `rows`, `bytes` per row (2 pixels per byte) |
 | `depths` | number of depth sizes; farther depths use the smallest |
-| `anim_frames` | frames that animate (ping-pong) at depth 0, or while a path holds it `open`; 0 = none |
+| `anim_frames` | 0 or 4: frames that animate (ping-pong 0,1,2,3,3,3,2,1) at depth 0, or while a path holds it `open` |
 | `anim_speed` | animation rate: the frame clock shifted right this many times |
 | `flags` | `solid` (kills the player on contact), `shoot` (player shots hit it), `tall` (hits ignore altitude), `fly` (altitude scale floor, keeps it off the horizon) |
 

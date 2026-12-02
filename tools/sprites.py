@@ -1,16 +1,37 @@
 #!/usr/bin/env python3
-"""Enemy sprite sets: sprites/<name>.json -> .SPR files the game loads per
+"""Enemy sprite types: import images, pack .SPR files the game loads per
 level (docs/sprites.md).
 
 Usage:
-    python3 tools/sprites.py build --src <asset dir> --out build/SPR
-        packs every sprites/*.json into <out>/<FILE>.SPR
+    python3 tools/sprites.py import NAME IMAGE.png [options]
+        makes sprite type NAME from any image: every depth size, colours
+        matched to the game palette. Writes sprites/NAME/*.png (one PNG per
+        frame, at game size: touch them up by hand if you like),
+        sprites/NAME/preview.png and sprites/NAME.json.
+          --width PX        depth-0 width in pixels (default 64)
+          --height ROWS     depth-0 height in rows (default: from the image,
+                            corrected for the IIgs's taller pixels)
+          --depths N        depth sizes (default 15; farther uses the smallest)
+          --anim A.png ...  animation frames shown at depth 0 (or while a
+                            path holds it open); spread over the engine's 4
+          --anim-speed N    animation rate (default 2)
+          --key RRGGBB      background colour (default: the image's alpha,
+                            else its top-left pixel)
+          --colours 1,2,..  palette slots to use (default all sprite-safe)
+          --flags a,b       solid, shoot, tall, fly (default solid,shoot,fly)
+          --file NAME.SPR   disk file name (default from NAME)
+          --force           replace an existing type
+    python3 tools/sprites.py build [--src <asset dir>] [--out build/SPR]
+        packs every sprites/*.json into <out>/<FILE>.SPR (types made from
+        FTA .SHP files need --src, the folder build.sh takes them from)
+    python3 tools/sprites.py preview NAME
+        redraws sprites/NAME/preview.png from its frame PNGs
     python3 tools/sprites.py info <file.SPR>
         prints a packed file's header and frame table
 
-A type file names its pixel source ("source_shp": a FTA .SHP file, relative
-to --src) and describes its frames: one per depth (largest first), plus
-"anim_frames" extra frames before them that animate at depth 0.
+A type file names its pixel source, "source_frames" (a folder of frame PNGs
+under sprites/) or "source_shp" (an FTA .SHP file), and lists its frames:
+"anim_frames" (0 or 4) animation frames, then one per depth, largest first.
 
 .SPR layout (little-endian):
     0  'SP'           magic
@@ -24,9 +45,11 @@ to --src) and describes its frames: one per depth (largest first), plus
    10  reserved word
    12  frame table    (frame count x 3 words: offset into the data, rows,
                        bytes per row)
-       pixel data     (FTA shape bytes: 2 pixels per byte, colour E = clear)
+       pixel data     (FTA shape bytes: 2 pixels per byte, high nibble on
+                       the left, colour E = clear)
 """
 import json
+import math
 import os
 import struct
 import sys
@@ -37,7 +60,28 @@ SPR_MAGIC = b"SP"
 SPR_VERSION = 1
 SPR_MAX_FRAMES = 16          # each enemy slot owns 16 shape numbers
 SPR_MAX_BYTES = 16384        # each slot's load buffer
+SLOT_CODE = 32768            # each slot's built (compiled) code
+CODE_PER_BYTE = 3            # built code is roughly 2-3x the pixel bytes
+ANIM_FRAMES = 4              # Print_Shape's ping-pong plays frames 0-3
 FLAGS = {"solid": 0x01, "shoot": 0x02, "tall": 0x04, "fly": 0x10}
+CLEAR = 0xE                  # transparent colour index
+ASPECT = 1.2                 # SHR pixels are ~1.2x taller than wide
+DECALAGE = [56, 44, 34, 28, 22, 18, 15, 12, 10, 8, 6, 5, 4, 3, 2, 1]
+
+# The game's colours (palette 0, $0RGB) that sprites can use. 0 is
+# repainted in the sky rows, 4 is the checkerboard, E is transparent.
+GAME_RGB12 = {0x1: 0x000, 0x2: 0x466, 0x3: 0x449, 0x5: 0x092, 0x6: 0x640,
+              0x7: 0x699, 0x8: 0xD94, 0x9: 0xFD4, 0xA: 0xD40, 0xB: 0x69D,
+              0xC: 0x0D4, 0xD: 0x062, 0xF: 0xFFF}
+PALETTE = {i: ((c >> 8) * 17, ((c >> 4) & 15) * 17, (c & 15) * 17)
+           for i, c in GAME_RGB12.items()}
+# what else on screen uses a colour (a level or boss palette change to it
+# changes those too)
+SHARED = {0x5: "bushes, the Harrier's shadow, dragon damage colours",
+          0x8: "Harrier, explosions, shots", 0x9: "Harrier, explosions, shots",
+          0xA: "Harrier, explosions, shots", 0xF: "Harrier, explosions, shots",
+          0xC: "trees, bushes, dragon", 0xD: "trees, bushes, dragon"}
+SKY, GROUND = (200, 168, 240), (164, 216, 164)   # preview backgrounds
 
 
 class SpriteError(Exception):
@@ -61,6 +105,9 @@ def check_type(t):
         raise SpriteError(f"{name}: 1-{SPR_MAX_FRAMES} frames, has {len(frames)}")
     if t["anim_frames"] + t["depths"] != len(frames):
         raise SpriteError(f"{name}: anim_frames + depths must equal the frame count")
+    if t["anim_frames"] not in (0, ANIM_FRAMES):
+        raise SpriteError(f"{name}: anim_frames must be 0 or {ANIM_FRAMES} "
+                          "(the engine's animation plays 4 frames)")
     if not t["depths"] >= 1:
         raise SpriteError(f"{name}: needs at least one depth size")
     f = t["file"]
@@ -72,7 +119,7 @@ def check_type(t):
 
 
 def pack(t, data):
-    """Type dict + pixel bytes -> .SPR bytes."""
+    """Type dict (frames with offsets) + pixel bytes -> .SPR bytes."""
     check_type(t)
     frames = t["frames"]
     for i, fr in enumerate(frames):
@@ -100,23 +147,279 @@ def unpack(b):
             "flags": flags, "frames": frames, "data": b[data_off:]}
 
 
+# ---------------------------------------------------------------- images
+
+def _img():
+    try:
+        from PIL import Image
+    except ImportError:
+        raise SpriteError("needs Pillow: pip3 install pillow")
+    return Image
+
+
+def nearest(rgb, allowed):
+    """Closest allowed palette index ("redmean" weighted RGB distance)."""
+    r, g, b = rgb[:3]
+    best, bd = None, None
+    for i in allowed:
+        pr, pg, pb = PALETTE[i]
+        rm = (r + pr) / 2
+        d = (2 + rm / 256) * (r - pr) ** 2 + 4 * (g - pg) ** 2 + (2 + (255 - rm) / 256) * (b - pb) ** 2
+        if bd is None or d < bd:
+            best, bd = i, d
+    return best
+
+
+def load_source(path, key=None):
+    """An image as RGBA, background made transparent, cropped to the art."""
+    Image = _img()
+    im = Image.open(path).convert("RGBA")
+    px = im.load()
+    opaque = all(px[x, y][3] == 255 for x in range(0, im.width, max(1, im.width // 16))
+                 for y in range(0, im.height, max(1, im.height // 16)))
+    if key is not None or opaque:
+        k = tuple(int(key[i:i + 2], 16) for i in (0, 2, 4)) if key else px[0, 0][:3]
+        for y in range(im.height):
+            for x in range(im.width):
+                if sum(abs(a - b) for a, b in zip(px[x, y][:3], k)) <= 24:
+                    px[x, y] = (0, 0, 0, 0)
+    box = im.getbbox()
+    if not box:
+        raise SpriteError(f"{path}: nothing left after removing the background")
+    return im.crop(box)
+
+
+def depth_sizes(w0, h0, depths):
+    """(width px, rows) per depth: scaled like the engine's perspective
+    (Decalage_Y), so a sprite keeps its world size at every depth. Widths
+    are even (2 pixels per byte)."""
+    out = []
+    for d in range(depths):
+        s = DECALAGE[d] / DECALAGE[0]
+        w = max(4, int(round(w0 * s / 2)) * 2)
+        h = max(2, int(round(h0 * s)))
+        out.append((w, h))
+    return out
+
+
+def render(src, w, h, allowed):
+    """Source RGBA -> (w x h) frame: a list of rows of colour indices."""
+    Image = _img()
+    small = src.resize((w, h), Image.BOX)     # area average (alpha-aware)
+    px = small.load()
+    return [[CLEAR if px[x, y][3] < 128 else nearest(px[x, y], allowed) for x in range(w)]
+            for y in range(h)]
+
+
+def frame_png(rows, path):
+    Image = _img()
+    h, w = len(rows), len(rows[0])
+    im = Image.new("RGBA", (w, h))
+    im.putdata([(0, 0, 0, 0) if c == CLEAR else PALETTE[c] + (255,) for r in rows for c in r])
+    im.save(path)
+
+
+def read_frame_png(path):
+    """A frame PNG -> rows of colour indices (transparent pixels -> E,
+    other colours -> nearest sprite-safe palette colour)."""
+    Image = _img()
+    im = Image.open(path).convert("RGBA")
+    if im.width % 2:
+        raise SpriteError(f"{path}: width must be even (2 pixels per byte)")
+    px = im.load()
+    cache = {}
+    rows = []
+    for y in range(im.height):
+        row = []
+        for x in range(im.width):
+            p = px[x, y]
+            if p[3] < 128 or p[:3] == (255, 0, 255):
+                row.append(CLEAR)
+            else:
+                if p[:3] not in cache:
+                    cache[p[:3]] = nearest(p, PALETTE)
+                row.append(cache[p[:3]])
+        rows.append(row)
+    return rows
+
+
+def rows_to_bytes(rows):
+    return bytes((r[x] << 4) | r[x + 1] for r in rows for x in range(0, len(r), 2))
+
+
+def frames_dir(t):
+    return os.path.join(SPRITE_DIR, t["source_frames"])
+
+
+def frame_paths(t):
+    d = frames_dir(t)
+    return [os.path.join(d, f"{i:02d}.png") for i in range(len(t["frames"]))]
+
+
+def pixels_from_frames(t):
+    """Pack a frames-folder type: returns (type with offsets, pixel bytes)."""
+    data = bytearray()
+    frames = []
+    for i, p in enumerate(frame_paths(t)):
+        if not os.path.exists(p):
+            raise SpriteError(f"{t['name']}: missing frame {p}")
+        rows = read_frame_png(p)
+        b = rows_to_bytes(rows)
+        frames.append({"offset": len(data), "rows": len(rows), "bytes": len(rows[0]) // 2})
+        data += b
+    return dict(t, frames=frames), bytes(data)
+
+
+def preview(t, out=None):
+    """Contact sheet: every frame at 3x on sky and on ground, labelled."""
+    from PIL import Image, ImageDraw
+    frames = [read_frame_png(p) for p in frame_paths(t)]
+    z, pad = 3, 6
+    cw = [len(f[0]) * z for f in frames]
+    W = sum(cw) + pad * (len(frames) + 1)
+    H0 = max(len(f) for f in frames) * z
+    sheet = Image.new("RGB", (W, H0 * 2 + pad * 3 + 14), (40, 40, 40))
+    d = ImageDraw.Draw(sheet)
+    x = pad
+    for i, f in enumerate(frames):
+        for band, bg in enumerate((SKY, GROUND)):
+            y0 = pad + band * (H0 + pad)
+            d.rectangle([x, y0, x + cw[i] - 1, y0 + H0 - 1], fill=bg)
+            for ry, row in enumerate(f):
+                for rx, c in enumerate(row):
+                    if c != CLEAR:
+                        yy = y0 + H0 - len(f) * z + ry * z
+                        d.rectangle([x + rx * z, yy, x + rx * z + z - 1, yy + z - 1],
+                                    fill=PALETTE[c])
+        a = t["anim_frames"]
+        label = f"a{i}" if i < a else f"d{i - a}"
+        d.text((x, H0 * 2 + pad * 2 + 2), label, fill=(230, 230, 230))
+        x += cw[i] + pad
+    path = out or os.path.join(frames_dir(t), "preview.png")
+    sheet.save(path)
+    return path
+
+
+def import_image(name, image, width=64, height=None, depths=15, anim=(), anim_speed=2,
+                 key=None, colours=None, flags=("solid", "shoot", "fly"), file=None,
+                 force=False):
+    """Make sprite type `name` from an image (see the module doc)."""
+    if not name.isidentifier() or name != name.lower():
+        raise SpriteError("name: lowercase letters, digits and _")
+    tpath = os.path.join(SPRITE_DIR, name + ".json")
+    if os.path.exists(tpath) and not force:
+        raise SpriteError(f"{tpath} exists (use --force to replace it)")
+    allowed = sorted(colours) if colours else sorted(PALETTE)
+    for c in allowed:
+        if c not in PALETTE:
+            raise SpriteError(f"colour {c:X} is not sprite-safe (use {', '.join(f'{i:X}' for i in PALETTE)})")
+    if width < 4 or width > 160:
+        raise SpriteError("width: 4-160 pixels")
+    src = load_source(image, key)
+    if height is None:
+        height = max(2, round(width * src.height / src.width / ASPECT))
+    n_anim = ANIM_FRAMES if anim else 0
+    if n_anim + depths > SPR_MAX_FRAMES:
+        depths = SPR_MAX_FRAMES - n_anim
+        print(f"note: {depths} depth sizes (16 frames per type, {n_anim} for animation)")
+    sizes = depth_sizes(width, height, depths)
+    frames = []
+    if anim:
+        srcs = [src] + [load_source(a, key) for a in anim]
+        # spread the images over the engine's 4 ping-pong frames
+        pick = [srcs[round(i * (len(srcs) - 1) / (ANIM_FRAMES - 1))] for i in range(ANIM_FRAMES)]
+        frames += [render(s, sizes[0][0], sizes[0][1], allowed) for s in pick]
+    frames += [render(src, w, h, allowed) for w, h in sizes]
+    fdir = os.path.join(SPRITE_DIR, name)
+    os.makedirs(fdir, exist_ok=True)
+    for old in os.listdir(fdir):
+        if old.endswith(".png") and old[:2].isdigit():
+            os.remove(os.path.join(fdir, old))
+    for i, f in enumerate(frames):
+        frame_png(f, os.path.join(fdir, f"{i:02d}.png"))
+    t = {"name": name, "file": file or (name.upper()[:8] + ".SPR"), "source_frames": name,
+         "source_image": os.path.relpath(os.path.abspath(image), ROOT),
+         "depths": depths, "anim_frames": n_anim, "anim_speed": anim_speed if n_anim else 0,
+         "flags": list(flags),
+         "frames": [{"rows": len(f), "bytes": len(f[0]) // 2} for f in frames]}
+    check_type(t)
+    tp, data = pixels_from_frames(t)
+    spr = pack(tp, data)
+    json.dump(t, open(tpath, "w"), indent=1)
+    open(tpath, "a").write("\n")
+    pv = preview(t)
+    report(t, frames, spr)
+    print(f"wrote {tpath}, {fdir}/00-{len(frames) - 1:02d}.png, {pv}")
+    return t
+
+
+def report(t, frames, spr):
+    used = {}
+    for f in frames:
+        for r in f:
+            for c in r:
+                if c != CLEAR:
+                    used[c] = used.get(c, 0) + 1
+    code = CODE_PER_BYTE * (len(spr) - 12 - 6 * len(frames))
+    print(f"{t['name']}: {len(frames)} frames ({t['anim_frames']} animation, "
+          f"{t['depths']} depths), depth 0 {len(frames[t['anim_frames']][0])}x"
+          f"{len(frames[t['anim_frames']])} px; {len(spr)} bytes packed "
+          f"(slot buffer {SPR_MAX_BYTES}); built code about {code} bytes (slot {SLOT_CODE})")
+    if code > SLOT_CODE:
+        print("WARNING: probably too big for a slot: try a smaller --width or fewer depths")
+    total = sum(used.values())
+    for c in sorted(used, key=lambda c: -used[c]):
+        note = f"  (also {SHARED[c]})" if c in SHARED else ""
+        print(f"  colour {c:X} #{GAME_RGB12[c]:03X}: {100 * used[c] / total:4.1f}%{note}")
+
+
 def build(src, out):
     os.makedirs(out, exist_ok=True)
     for name, t in registry().items():
-        shp = open(os.path.join(src, t["source_shp"]), "rb").read()
-        spr = pack(t, shp[4:])        # FTA .SHP: 4-byte header, then pixels
+        if "source_frames" in t:
+            tp, data = pixels_from_frames(t)
+        else:
+            if not src:
+                raise SpriteError(f"{name}: made from {t['source_shp']}: needs --src")
+            shp = open(os.path.join(src, t["source_shp"]), "rb").read()
+            tp, data = t, shp[4:]     # FTA .SHP: 4-byte header, then pixels
+        spr = pack(tp, data)
         path = os.path.join(out, t["file"])
         open(path, "wb").write(spr)
         print(f"{name}: {path} ({len(spr)} bytes, {len(t['frames'])} frames)")
 
 
+def opt(args, flag, default=None, n=1):
+    if flag not in args:
+        return default
+    i = args.index(flag)
+    if n == "*":
+        vals = []
+        for a in args[i + 1:]:
+            if a.startswith("--"):
+                break
+            vals.append(a)
+        return vals
+    return args[i + 1]
+
+
 def main():
     args = sys.argv[1:]
     try:
-        if args[:1] == ["build"]:
-            src = args[args.index("--src") + 1]
-            out = args[args.index("--out") + 1] if "--out" in args else os.path.join(ROOT, "build", "SPR")
-            build(src, out)
+        if args[:1] == ["import"] and len(args) >= 3:
+            cols = opt(args, "--colours")
+            import_image(
+                args[1], args[2], width=int(opt(args, "--width", 64)),
+                height=int(opt(args, "--height")) if "--height" in args else None,
+                depths=int(opt(args, "--depths", 15)), anim=opt(args, "--anim", [], "*"),
+                anim_speed=int(opt(args, "--anim-speed", 2)), key=opt(args, "--key"),
+                colours=[int(c, 16) for c in cols.split(",")] if cols else None,
+                flags=opt(args, "--flags", "solid,shoot,fly").split(","),
+                file=opt(args, "--file"), force="--force" in args)
+        elif args[:1] == ["build"]:
+            build(opt(args, "--src"), opt(args, "--out", os.path.join(ROOT, "build", "SPR")))
+        elif args[:1] == ["preview"] and len(args) == 2:
+            print(preview(registry()[args[1]]))
         elif args[:1] == ["info"] and len(args) == 2:
             s = unpack(open(args[1], "rb").read())
             print({k: v for k, v in s.items() if k not in ("frames", "data")})

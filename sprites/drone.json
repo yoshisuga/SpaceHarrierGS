@@ -1,0 +1,80 @@
+{
+ "name": "drone",
+ "file": "DRONE.SPR",
+ "source_frames": "drone",
+ "source_image": "sprites/src/drone.png",
+ "depths": 12,
+ "anim_frames": 4,
+ "anim_speed": 2,
+ "flags": [
+  "solid",
+  "shoot",
+  "fly"
+ ],
+ "frames": [
+  {
+   "rows": 33,
+   "bytes": 32
+  },
+  {
+   "rows": 33,
+   "bytes": 32
+  },
+  {
+   "rows": 33,
+   "bytes": 32
+  },
+  {
+   "rows": 33,
+   "bytes": 32
+  },
+  {
+   "rows": 33,
+   "bytes": 32
+  },
+  {
+   "rows": 26,
+   "bytes": 25
+  },
+  {
+   "rows": 20,
+   "bytes": 19
+  },
+  {
+   "rows": 16,
+   "bytes": 16
+  },
+  {
+   "rows": 13,
+   "bytes": 13
+  },
+  {
+   "rows": 11,
+   "bytes": 10
+  },
+  {
+   "rows": 9,
+   "bytes": 9
+  },
+  {
+   "rows": 7,
+   "bytes": 7
+  },
+  {
+   "rows": 6,
+   "bytes": 6
+  },
+  {
+   "rows": 5,
+   "bytes": 5
+  },
+  {
+   "rows": 4,
+   "bytes": 3
+  },
+  {
+   "rows": 3,
+   "bytes": 3
+  }
+ ]
+}
