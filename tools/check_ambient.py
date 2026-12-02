@@ -21,6 +21,19 @@ import sys
 TYPES = {"tree": 0, "rock": 1, "bush": 2}
 NAMES = {v: k for k, v in TYPES.items()}
 DEPTHS = {0: 16, 1: 8, 2: 14}
+
+sys.path.insert(0, __import__("os").path.dirname(__import__("os").path.abspath(__file__)))
+import levelc  # noqa: E402
+
+
+def use_level_scenery(level):
+    """Point TYPES/DEPTHS at the level's scenery set (default: tree, rock, bush)."""
+    nat, depths = levelc.scenery_types(level)
+    TYPES.clear(); TYPES.update(nat)
+    if "DEPTHS" in globals():
+        DEPTHS.clear(); DEPTHS.update(depths)
+    if "NAMES" in globals():
+        NAMES.clear(); NAMES.update({v: k for k, v in nat.items()})
 AMB_RESERVE = 2
 
 
@@ -31,6 +44,7 @@ def s16(v):
 def main():
     level_path, log_path = sys.argv[1:3]
     level = json.load(open(level_path))
+    use_level_scenery(level)
     ambients = sorted((e for e in level["events"] if e.get("op") == "ambient"),
                       key=lambda e: e["dist"])
     frames = [json.loads(l) for l in open(log_path) if '"type":"frame"' in l]

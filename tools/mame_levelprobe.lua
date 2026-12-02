@@ -195,7 +195,7 @@ sub = emu.add_machine_frame_notifier(function()
     if not a then nextSearch = now + 2; return end
     base = a - syms.Decalage_Y
     local h = {}
-    for i = 0, 255 do h[#h + 1] = sp:read_u8(base + syms.Shape_Hauteur + i) end
+    for i = 0, 319 do h[#h + 1] = sp:read_u8(base + syms.Shape_Hauteur + i) end
     log:write('{"type":"meta","shape_hauteur":[' .. table.concat(h, ",") .. "]}\n")
     print(string.format("PROBE segment base $%06X", base))
     -- PROBE_WATCHABS="lo-hi" (absolute hex addresses): log the PC of every
@@ -259,13 +259,13 @@ sub = emu.add_machine_frame_notifier(function()
   if not eslotsLogged and k >= 1 then
     eslotsLogged = true
     local si, of, lg, ht, en = {}, {}, {}, {}, {}
-    for i = 0, 12 * 3 + 2 do si[#si + 1] = sp:read_u16(base + syms.ShapeInfo + i * 2) end
-    for i = 0, 12 do of[#of + 1] = sp:read_u16(base + syms.ObjFlags + i * 2) end
-    for i = 0, 255 do
+    for i = 0, 13 * 3 + 2 do si[#si + 1] = sp:read_u16(base + syms.ShapeInfo + i * 2) end
+    for i = 0, 13 do of[#of + 1] = sp:read_u16(base + syms.ObjFlags + i * 2) end
+    for i = 0, 319 do
       lg[#lg + 1] = sp:read_u8(base + syms.Shape_Largeur + i)
       ht[#ht + 1] = sp:read_u8(base + syms.Shape_Hauteur + i)
     end
-    for i = 0, 3 do en[#en + 1] = sp:read_u16(base + syms.EslotEnd + i * 2) end
+    for i = 0, 7 do en[#en + 1] = sp:read_u16(base + syms.EslotEnd + i * 2) end
     log:write('{"type":"eslots","shapeinfo":[' .. table.concat(si, ",") .. '],"objflags":['
       .. table.concat(of, ",") .. '],"largeur":[' .. table.concat(lg, ",") .. '],"hauteur":['
       .. table.concat(ht, ",") .. '],"code_end":[' .. table.concat(en, ",") .. ']}\n')

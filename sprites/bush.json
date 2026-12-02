@@ -1,0 +1,85 @@
+{
+ "name": "bush",
+ "kind": "scenery",
+ "file": "BUSH.SPR",
+ "source_shp": "PIC/BUISSON.SHP",
+ "depths": 14,
+ "anim_frames": 0,
+ "anim_speed": 0,
+ "flags": [
+  "shoot"
+ ],
+ "note": "FTA demo bush: 14 depth sizes",
+ "frames": [
+  {
+   "offset": 0,
+   "rows": 29,
+   "bytes": 36
+  },
+  {
+   "offset": 1048,
+   "rows": 18,
+   "bytes": 24
+  },
+  {
+   "offset": 1484,
+   "rows": 14,
+   "bytes": 18
+  },
+  {
+   "offset": 1740,
+   "rows": 11,
+   "bytes": 14
+  },
+  {
+   "offset": 1898,
+   "rows": 9,
+   "bytes": 12
+  },
+  {
+   "offset": 2010,
+   "rows": 8,
+   "bytes": 10
+  },
+  {
+   "offset": 2094,
+   "rows": 7,
+   "bytes": 10
+  },
+  {
+   "offset": 2168,
+   "rows": 6,
+   "bytes": 8
+  },
+  {
+   "offset": 2220,
+   "rows": 5,
+   "bytes": 8
+  },
+  {
+   "offset": 2264,
+   "rows": 5,
+   "bytes": 6
+  },
+  {
+   "offset": 2298,
+   "rows": 4,
+   "bytes": 6
+  },
+  {
+   "offset": 2326,
+   "rows": 4,
+   "bytes": 6
+  },
+  {
+   "offset": 2354,
+   "rows": 4,
+   "bytes": 6
+  },
+  {
+   "offset": 2383,
+   "rows": 2,
+   "bytes": 6
+  }
+ ]
+}

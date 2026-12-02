@@ -28,6 +28,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import levelc  # noqa: E402
+import sprites  # noqa: E402
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 
@@ -44,7 +45,6 @@ AMB_RESERVE = 2
 DRAGON_HEAD, DRAGON_BODY, DRAGON_BODY_B = 0x87, 0x88, 0x89
 EXPLO = 0x82
 HORIZON_ROW = 139          # Ligne_Damier with the Harrier at its start row
-SCENERY_DEPTHS = {0: 16, 1: 8, 2: 14}      # ShapeInfo maxDepth: tree, rock, bush
 
 
 def s8(v):
@@ -74,6 +74,22 @@ class Rand:
         return a & 0xFF
 
 
+def set_types(data, off, key):
+    """The sprite types (sprites/*.json dicts) of a compiled level's
+    "enemies" or "scenery" set table at `off` (0 = the engine default)."""
+    reg = sprites.registry()
+    if not off:
+        default = levelc.DEFAULT_ENEMIES if key == "enemies" else levelc.DEFAULT_SCENERY
+        return [reg[n] for n in default]
+    by_file = {"SPR/" + t["file"]: t for t in reg.values()}
+    n, p, out = data[off], off + 1, []
+    for _ in range(n):
+        ln = struct.unpack_from("<H", data, p)[0]
+        out.append(by_file.get(data[p + 2:p + 2 + ln].decode()))
+        p += 2 + ln
+    return out
+
+
 class Obj:
     __slots__ = ("depth", "nature", "x", "alt", "z")
 
@@ -96,7 +112,11 @@ class Sim:
         if data[:4] != levelc.MAGIC:
             raise ValueError("not a compiled level")
         (_, self.theme, speed, self.first, self.ptab,
-         self.eset) = struct.unpack_from("<BBHHHH", data, 4)
+         self.eset, self.sset) = struct.unpack_from("<BBHHHHH", data, 4)
+        # scenery nature -> depth sizes (spawn depth = depths - 1), from
+        # the level's scenery set (sprites/*.json)
+        self.scenery_depths = {levelc.SSLOT_NATURES[i]: t["depths"]
+                               for i, t in enumerate(set_types(data, self.sset, "scenery"))}
         self.speed = min(max(speed, SPEED_MIN), SPEED_MAX)
         self.evt = self.first
         self.evt_on = True
@@ -185,7 +205,7 @@ class Sim:
             if o.depth & 0x8000:
                 self.amb_free -= 1
                 o.nature, o.alt, o.x = typ, alt, x
-                o.depth = SCENERY_DEPTHS.get(typ, 16) - 1
+                o.depth = self.scenery_depths.get(typ, 11) - 1   # 11: empty slot
                 o.z = (o.depth << 4) | 15
                 return True
         return False
@@ -373,13 +393,12 @@ def simulate(data, frames=None, max_frames=6000, tail=60):
 
 # ---------------------------------------------------------------- projection
 
-def scenery_frames():
-    """Scenery frame sizes (rows, bytes) per nature from App.Main.s."""
+def dragon_frames():
+    """Dragon frame sizes (offset, rows, bytes) per nature from App.Main.s."""
     import re
     src = open(os.path.join(ROOT, "App.Main.s")).read()
     out = {}
-    for nat, label, n in ((0, "Tbl_Tree", 16), (1, "Tbl_Pierre", 8), (2, "Tbl_Buisson", 14),
-                          (DRAGON_HEAD, "Tbl_Face", 16), (DRAGON_BODY, "Tbl_Mid", 15),
+    for nat, label, n in ((DRAGON_HEAD, "Tbl_Face", 16), (DRAGON_BODY, "Tbl_Mid", 15),
                           (DRAGON_BODY_B, "Tbl_Back", 16)):
         block = src.split("\n" + label + "\n", 1)[1]
         rows = re.findall(r"^\s+da\s+([$\w]+),\s*([$\w]+),\s*([$\w]+)", block, re.M)[:n]

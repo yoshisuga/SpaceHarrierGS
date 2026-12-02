@@ -1,0 +1,82 @@
+{
+ "name": "tower",
+ "kind": "scenery",
+ "file": "TOWER.SPR",
+ "source_frames": "tower",
+ "source_image": "sprites/src/tower.png",
+ "depths": 16,
+ "anim_frames": 0,
+ "anim_speed": 0,
+ "flags": [
+  "solid",
+  "shoot",
+  "tall",
+  "indestructible"
+ ],
+ "frames": [
+  {
+   "rows": 147,
+   "bytes": 20
+  },
+  {
+   "rows": 116,
+   "bytes": 16
+  },
+  {
+   "rows": 89,
+   "bytes": 12
+  },
+  {
+   "rows": 74,
+   "bytes": 10
+  },
+  {
+   "rows": 58,
+   "bytes": 8
+  },
+  {
+   "rows": 47,
+   "bytes": 6
+  },
+  {
+   "rows": 39,
+   "bytes": 5
+  },
+  {
+   "rows": 32,
+   "bytes": 4
+  },
+  {
+   "rows": 26,
+   "bytes": 4
+  },
+  {
+   "rows": 21,
+   "bytes": 3
+  },
+  {
+   "rows": 16,
+   "bytes": 2
+  },
+  {
+   "rows": 13,
+   "bytes": 2
+  },
+  {
+   "rows": 10,
+   "bytes": 2
+  },
+  {
+   "rows": 8,
+   "bytes": 2
+  },
+  {
+   "rows": 5,
+   "bytes": 2
+  },
+  {
+   "rows": 3,
+   "bytes": 2
+  }
+ ]
+}

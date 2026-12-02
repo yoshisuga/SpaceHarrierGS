@@ -17,6 +17,19 @@ TYPES = {"tree": 0, "rock": 1, "bush": 2}
 SOLID = {0, 1}                  # natures with OF_SOLID (see ObjFlags)
 DEPTHS = {0: 16, 1: 8, 2: 14}   # spawn depth = depths - 1
 
+sys.path.insert(0, __import__("os").path.dirname(__import__("os").path.abspath(__file__)))
+import levelc  # noqa: E402
+
+
+def use_level_scenery(level):
+    """Point TYPES/DEPTHS at the level's scenery set (default: tree, rock, bush)."""
+    nat, depths = levelc.scenery_types(level)
+    TYPES.clear(); TYPES.update(nat)
+    if "DEPTHS" in globals():
+        DEPTHS.clear(); DEPTHS.update(depths)
+    if "NAMES" in globals():
+        NAMES.clear(); NAMES.update({v: k for k, v in nat.items()})
+
 
 def s16(v):
     return v - 0x10000 if v & 0x8000 else v
@@ -25,6 +38,7 @@ def s16(v):
 def main():
     level_path, log_path = sys.argv[1:3]
     level = json.load(open(level_path))
+    use_level_scenery(level)
     speed = level.get("speed", 16)
     window = max(16, speed)
     lines = [json.loads(l) for l in open(log_path) if l.strip()]

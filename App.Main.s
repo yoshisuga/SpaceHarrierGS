@@ -42,6 +42,8 @@ ROUT0           equ  $490000
 ROUT1           equ  $4A0000
 ROUT2           equ  $4B0000     ; enemy slots 0-1 (32 KB each)
 ESLOT_ROUT23    equ  $520000     ; enemy slots 2-3 (32 KB each; $4D is the checkerboard IMAGE)
+SSLOT_ROUT01    equ  $530000     ; scenery slots 0-1 (32 KB each)
+SSLOT_ROUT23    equ  $540000     ; scenery slots 2-3 (32 KB each)
 Chiffre_Rout    equ  $4C0000
 ROUT3           equ  $4F0000     ; dragon Face + Der
 ROUT4           equ  $500000     ; dragon Mid + Back
@@ -1754,11 +1756,15 @@ ESLOT3_NATURE equ  $8A        ; enemy slot 3 (slots 0-2 are $83-$85)
 ESLOT_COUNT   equ  4
 ESLOT_BASE    equ  92         ; shape numbers 92-155, 16 per slot
 ESLOT_FRAMES  equ  16
+SSLOT_BASE    equ  256        ; scenery slots: shape numbers 256-319, 16 per slot
+SSLOT3_NATURE equ  $8B        ; scenery slot 3 (slots 0-2 are natures 0-2)
+NUM_SHAPES    equ  320        ; TABLE_ROUT entries / Shape_Largeur / Shape_Hauteur
 FACE_BASE     equ  156        ; dragon and enemy-bullet shapes follow
 MID_BASE      equ  172
 BACK_BASE     equ  187
 FIRE_BASE     equ  203
-SPR_BUF       equ  $510000    ; 4 x 16 KB: the slots' .SPR files
+SPR_BUF       equ  $510000    ; 4 x 16 KB: the slots' .SPR files (enemy sets, then
+                              ; scenery sets: only needed while a slot is built)
 SPR_SLOT_SIZE equ  $4000
 ESET_MAX      equ  64         ; set table: count + paths, padded with zeros
 
@@ -1768,6 +1774,7 @@ OF_SHOOT    equ  $02           ; player bullets can hit it
 OF_TALL     equ  $04           ; bullet hits ignore altitude
                                ; ($08 was OF_LOWHIT; box overlap replaced it)
 OF_FLY      equ  $10           ; flying: altitude scale floor of 12
+OF_INDESTR  equ  $20           ; scenery: indestructible wherever it spawns
 
 ; Harrier collision hitbox, relative to the sprite's top-left
 ; (sprite is 16 bytes x 48 rows; the hitbox is the body)
@@ -2708,6 +2715,7 @@ CheckFireFrame
 InitLevel
             rep    #$30
             stz    EsetOff          ; default enemy set unless the level has one
+            stz    SsetOff          ; ...and default scenery set
             lda    #DEFAULT_SPEED
             sta    ScrollSpeed
             stz    LevelActive
@@ -2736,10 +2744,12 @@ InitLevel
             sta    LevelEvtOn
             ldal   LEVEL_BASE+12    ; enemy set table offset (0 = default)
             sta    EsetOff
+            ldal   LEVEL_BASE+14    ; scenery set table offset (0 = default)
+            sta    SsetOff
             ldal   LEVEL_BASE+5     ; theme ($FF = keep)
             and    #$00FF
             jsr    SetTheme
-:ilDone     jsr    LoadEnemySet
+:ilDone     jsr    LoadSets
             rts
 
 ; SetSpeed — A = speed in Z units/frame, clamped to SPEED_MIN..SPEED_MAX
@@ -3021,6 +3031,13 @@ SpawnScenery
             lda    _spType
             jsr    NatToIdx2        ; type index * 2
             sta    _lvTmp2
+            tay
+            lda    ObjFlags,y
+            and    #OF_INDESTR
+            beq    :spNoInd
+            lda    #1
+            tsb    _spFlags         ; the type is always indestructible
+:spNoInd    lda    _lvTmp2
             asl                     ; * 4
             clc
             adc    _lvTmp2          ; * 6 = ShapeInfo offset
@@ -4882,15 +4899,18 @@ Print_Shape
 
             ; === Vertical projection ===
             ; row = Ligne_Damier + Decalage_Y[depth] - Shape_Hauteur[shape] - altOffset
+            ldx    _Nbr_Shape      ; (16-bit X: shape numbers go past 255)
+            lda    Shape_Hauteur,x
+            and    #$00FF
+            sta    _shpHt
             sep    #$30            ; 8-bit A,X,Y
             lda    _dec4           ; rows below horizon for this depth (x4)
             lsr
             lsr
             clc
             adc    Ligne_Damier    ; absolute screen row (bottom of shape)
-            ldx    _Nbr_Shape
             sec
-            sbc    Shape_Hauteur,x ; subtract sprite height → top row
+            sbc    _shpHt          ; subtract sprite height → top row
             sec
             sbc    _altOffset      ; subtract altitude (lifts airborne objects)
             ; Row bounds check
@@ -5140,6 +5160,7 @@ _dec4       ds     2
 _Profondeur ds     2
 _Exploreur  ds     2
 _Nbr_Shape  ds     2
+_shpHt      ds     2               ; Shape_Hauteur[_Nbr_Shape] (Print_Shape)
 _horiDelta  ds     2
 _Colonne_Shape ds  2
 _altOffset  ds  2
@@ -5447,10 +5468,11 @@ CompileSprites
             sta    $12               ; _Lgn = dynamic
             sta    $14               ; _Col = dynamic
             stz    $16               ; _Pixel = 0
-            lda    #24
-            sta    $0C               ; _TblNb = 24 for objects
+            lda    #40
+            sta    $0C               ; _TblNb: explosions keep shape 40
+                                     ; (24-39, 62-69, 78-91 were tree/rock/bush)
 
-            ; --- ROUT0 group ($0B0000): Tree, Explo, Tir, Pierre, Ombre ---
+            ; --- ROUT0 group: Explo, Tir, Ombre ---
             stz    $00
             sep    #$20
             lda    #^ROUT0
@@ -5458,18 +5480,7 @@ CompileSprites
             stz    $03
             rep    #$20
 
-            lda    #Tbl_Tree
-            sta    _FrmTblPtr
-            lda    #Tree_Shape
-            sta    _ShpBase
-            sep    #$20
-            lda    #^Tree_Shape
-            sta    _ShpBase+2
-            stz    _ShpBase+3
-            rep    #$20
-            lda    #Nb_Tree
-            sta    _FrmCnt
-            jsr    CompileOneType
+            ; (Tree: now a scenery sprite file, built per level by LoadSets)
 
             lda    #Tbl_Explo
             sta    _FrmTblPtr
@@ -5497,19 +5508,10 @@ CompileSprites
             sta    _FrmCnt
             jsr    CompileOneType
 
-            lda    #Tbl_Pierre
-            sta    _FrmTblPtr
-            lda    #Pierre_Shape
-            sta    _ShpBase
-            sep    #$20
-            lda    #^Pierre_Shape
-            sta    _ShpBase+2
-            stz    _ShpBase+3
-            rep    #$20
-            lda    #Nb_Pierre
-            sta    _FrmCnt
-            jsr    CompileOneType
+            ; (Pierre: now a scenery sprite file, built per level by LoadSets)
 
+            lda    #70
+            sta    $0C               ; shadow keeps shapes 70-77
             lda    #Tbl_Ombre
             sta    _FrmTblPtr
             lda    #Ombre_Shape
@@ -5523,29 +5525,11 @@ CompileSprites
             sta    _FrmCnt
             jsr    CompileOneType
 
-            ; --- ROUT1 group ($0C0000): Buisson, Ship ---
-            stz    $00
-            sep    #$20
-            lda    #^ROUT1
-            sta    $02
-            stz    $03
-            rep    #$20
-
-            lda    #Tbl_Buisson
-            sta    _FrmTblPtr
-            lda    #Buisson_Shape
-            sta    _ShpBase
-            sep    #$20
-            lda    #^Buisson_Shape
-            sta    _ShpBase+2
-            stz    _ShpBase+3
-            rep    #$20
-            lda    #Nb_Buisson
-            sta    _FrmCnt
-            jsr    CompileOneType
+            ; (ROUT1, bank $4A, is free: Buisson is now a scenery sprite
+            ; file, built per level by LoadSets)
 
             ; Ship, robot and trident are no longer built here: enemy
-            ; sprites are per level (LoadEnemySet, enemy slots 92-155).
+            ; sprites are per level (LoadSets, enemy slots 92-155).
             ; TirAnim was never drawn (enemy bullets use Fire) and is gone.
 
             ; --- ROUT3 group: dragon Face (Der was never drawn: gone) ---
@@ -5680,16 +5664,36 @@ CompileOneType
 
 
 ; =====================================================================
-; LoadEnemySet — load and build the level's enemy sprites (docs/sprites.md)
-; EsetOff = offset of the level's set table (0 = DefaultSet). The table:
-; count (1-4), then one GS/OS path per slot (word length + chars),
-; padded with zeros to ESET_MAX bytes. Skipped when the set is the one
-; already loaded. A slot whose file is missing or bad draws explosions.
+; LoadSets — load and build the level's sprite sets (docs/sprites.md):
+; its enemy set (4 enemy slots), then its scenery set (4 scenery slots).
+; EsetOff / SsetOff = offset of the level's set table (0 = the default
+; set). A table: count (1-4), then one GS/OS path per slot (word length +
+; chars), padded with zeros to ESET_MAX bytes. A set that is the one
+; already loaded is skipped. A slot whose file is missing or bad draws
+; explosions (harmless).
+; The files all load into SPR_BUF: a file is only needed while its slot is
+; built, so the scenery set reuses the enemy set's buffers.
 ; =====================================================================
-LoadEnemySet
+LoadSets
             rep    #$30
+            stz    _lsKind          ; 0: enemies
+            jsr    LoadSet
+            lda    #2
+            sta    _lsKind          ; 2: scenery
+            jsr    LoadSet
+            rts
+
+LoadSet
+            rep    #$30
+            ldx    _lsKind
+            lda    SetFirst,x
+            sta    _lsFirst         ; first slot (x2) in the Eslot* tables
+            lda    SetBase,x
+            sta    _lsBase          ; this kind's offset in DefaultSets/LoadedSets
+            lda    EsetOff,x        ; EsetOff or SsetOff
+            tax
             ldy    #0
-            ldx    EsetOff
+            txa
             beq    :lesDef
 :lesCpL     ldal   LEVEL_BASE,x
             sta    WantSet,y
@@ -5700,16 +5704,22 @@ LoadEnemySet
             cpy    #ESET_MAX
             bcc    :lesCpL
             bra    :lesCmp
-:lesDef     lda    DefaultSet,y
+:lesDef     ldx    _lsBase
+:lesDefL    lda    DefaultSets,x
             sta    WantSet,y
+            inx
+            inx
             iny
             iny
             cpy    #ESET_MAX
-            bcc    :lesDef
+            bcc    :lesDefL
 :lesCmp     ldy    #0
+            ldx    _lsBase
 :lesCmpL    lda    WantSet,y
-            cmp    LoadedSet,y
+            cmp    LoadedSets,x
             bne    :lesLoad
+            inx
+            inx
             iny
             iny
             cpy    #ESET_MAX
@@ -5717,13 +5727,17 @@ LoadEnemySet
             rts                     ; already loaded
 
 :lesLoad    ; every slot starts empty (explosion sprites: safe to draw)
-            ldx    #0
-:lesClr     stx    _lesSlot
+            stz    _lesSlot
+:lesClr     lda    _lesSlot
+            clc
+            adc    _lsFirst
+            tax
             jsr    EslotFallback
-            ldx    _lesSlot
-            inx
-            inx
-            cpx    #ESLOT_COUNT*2
+            lda    _lesSlot
+            inc
+            inc
+            sta    _lesSlot
+            cmp    #ESLOT_COUNT*2
             bcc    :lesClr
 
             lda    WantSet
@@ -5739,7 +5753,11 @@ LoadEnemySet
             lsr
             cmp    _lesCount
             BCSL   :lesDone
-            ; load the file: path at WantSet+_lesPos, into SPR_BUF+slot*16K
+            lda    _lesSlot
+            clc
+            adc    _lsFirst
+            sta    _lesIdx          ; this slot's index (x2) in the Eslot* tables
+            ; load the file: path at WantSet+_lesPos, into its SPR_BUF quarter
             lda    #WantSet
             clc
             adc    _lesPos
@@ -5749,7 +5767,7 @@ LoadEnemySet
             pla
             and    #$00FF
             sta    LF_Path+2
-            ldx    _lesSlot
+            ldx    _lesIdx
             lda    EslotBuf,x
             sta    _lesBuf
             sta    LF_DestAddr
@@ -5779,7 +5797,7 @@ LoadEnemySet
             ldal   SPR_BUF+8,x      ; data offset
             sta    _lesData
             ; ShapeInfo: base (fixed), anim<<8 | depths, speed
-            ldx    _lesSlot
+            ldx    _lesIdx
             ldy    EslotSI,x
             ldx    _lesBuf
             ldal   SPR_BUF+4,x      ; depths (lo), anim frames (hi)
@@ -5788,7 +5806,7 @@ LoadEnemySet
             pha
             and    #$00FF
             sta    ShapeInfo+4,y
-            ldx    _lesSlot
+            ldx    _lesIdx
             lda    EslotBaseT,x
             sta    ShapeInfo,y
             ldy    EslotOF,x
@@ -5808,7 +5826,7 @@ LoadEnemySet
             sta    $12               ; _Lgn = dynamic
             sta    $14               ; _Col = dynamic
             stz    $16               ; _Pixel = 0
-            ldx    _lesSlot
+            ldx    _lesIdx
             lda    EslotRout,x
             sta    $00               ; _RoutAdr
             lda    EslotRoutB,x
@@ -5833,7 +5851,7 @@ LoadEnemySet
             sta    _FrmCnt
             jsr    CompileOneType
             lda    $00
-            ldx    _lesSlot
+            ldx    _lesIdx
             sta    EslotEnd,x       ; where its code ended (test probe)
             pld
             ; did it fit its 32 KB? (a lower slot must end below $8000; an
@@ -5847,7 +5865,7 @@ LoadEnemySet
 :lesUpper   cmp    #$8000
             bcs    :lesNext
             jsr    EslotFallback    ; wrapped: this slot and the one below
-            ldx    _lesSlot
+            ldx    _lesIdx
             dex
             dex
             jsr    EslotFallback
@@ -5857,16 +5875,19 @@ LoadEnemySet
             sta    _lesSlot
             brl    :lesSlotL
 :lesDone    ldy    #0
+            ldx    _lsBase
 :lesSave    lda    WantSet,y
-            sta    LoadedSet,y
+            sta    LoadedSets,x
+            inx
+            inx
             iny
             iny
             cpy    #ESET_MAX
             bcc    :lesSave
             rts
 
-; EslotFallback — X = slot*2: draw explosions, harmless (not solid,
-; not shootable) until a sprite file fills the slot
+; EslotFallback — X = slot index x2 (0-7 enemy, 8-15 scenery): draw
+; explosions, harmless (not solid, not shootable) until a file fills it
 EslotFallback
             ldy    EslotSI,x
             lda    #40              ; explosion shapes
@@ -5880,18 +5901,25 @@ EslotFallback
             sta    ObjFlags,y
             rts
 
-; per slot: ShapeInfo offset, ObjFlags offset, first shape number,
-; compiled code address, load buffer offset in SPR_BUF
-EslotSI     da     5*6,6*6,7*6,12*6
-EslotOF     da     5*2,6*2,7*2,12*2
+; per slot (enemy slots 0-3, then scenery slots 0-3): ShapeInfo offset,
+; ObjFlags offset, first shape number, compiled code address, load
+; buffer offset in SPR_BUF
+EslotSI     da     5*6,6*6,7*6,12*6,0*6,1*6,2*6,13*6
+EslotOF     da     5*2,6*2,7*2,12*2,0*2,1*2,2*2,13*2
 EslotBaseT  da     ESLOT_BASE,ESLOT_BASE+16,ESLOT_BASE+32,ESLOT_BASE+48
-EslotRout   da     $0000,$8000,$0000,$8000
+            da     SSLOT_BASE,SSLOT_BASE+16,SSLOT_BASE+32,SSLOT_BASE+48
+EslotRout   da     $0000,$8000,$0000,$8000,$0000,$8000,$0000,$8000
 EslotRoutB  da     ^ROUT2,^ROUT2,^ESLOT_ROUT23,^ESLOT_ROUT23
+            da     ^SSLOT_ROUT01,^SSLOT_ROUT01,^SSLOT_ROUT23,^SSLOT_ROUT23
 EslotBuf    da     0,SPR_SLOT_SIZE,SPR_SLOT_SIZE*2,SPR_SLOT_SIZE*3
-EslotEnd    ds     ESLOT_COUNT*2    ; low word of each slot's code end
+            da     0,SPR_SLOT_SIZE,SPR_SLOT_SIZE*2,SPR_SLOT_SIZE*3
+EslotEnd    ds     ESLOT_COUNT*4    ; low word of each slot's code end
+; per kind (0 enemies, 2 scenery): first slot x2, offset in the set arrays
+SetFirst    da     0,ESLOT_COUNT*2
+SetBase     da     0,ESET_MAX
 
-; Without a level set: the original three enemies
-DefaultSet  dfb    3
+; Without a level set: the original three enemies...
+DefaultSets dfb    3
             da     12
             asc    'SPR/SHIP.SPR'
             da     13
@@ -5899,9 +5927,23 @@ DefaultSet  dfb    3
             da     15
             asc    'SPR/TRIDENT.SPR'
             ds     17               ; pad to ESET_MAX (64 - 1 - 14 - 15 - 17)
+; ...and the original scenery (natures 0, 1, 2)
+            dfb    3
+            da     12
+            asc    'SPR/TREE.SPR'
+            da     12
+            asc    'SPR/ROCK.SPR'
+            da     12
+            asc    'SPR/BUSH.SPR'
+            ds     21               ; pad to ESET_MAX (64 - 1 - 3 x 14)
 WantSet     ds     ESET_MAX
-LoadedSet   ds     ESET_MAX
-EsetOff     ds     2
+LoadedSets  ds     ESET_MAX*2
+EsetOff     ds     2                ; enemy set table offset (must precede SsetOff)
+SsetOff     ds     2                ; scenery set table offset
+_lsKind     ds     2
+_lsFirst    ds     2
+_lsBase     ds     2
+_lesIdx     ds     2
 _lesSlot    ds     2
 _lesCount   ds     2
 _lesPos     ds     2
@@ -6036,13 +6078,13 @@ DrawFileBlock
 ; address ranges before loading assets or compiling sprites into them.
 ; =====================================================================
 ClaimMemory
-            ; Allocate all game memory in banks $40-$52 (high banks, away from GS/OS)
-            ; Single block: $400000-$52FFFF = 19 banks ($130000 bytes);
-            ; bank $51 holds the level's enemy sprite files (SPR_BUF),
-            ; bank $52 enemy slots 2-3's built sprites
+            ; Allocate all game memory in banks $40-$54 (high banks, away from GS/OS)
+            ; Single block: $400000-$54FFFF = 21 banks ($150000 bytes);
+            ; bank $51 holds the level's sprite files (SPR_BUF),
+            ; bank $52 enemy slots 2-3's built sprites, $53-$54 scenery slots
             pha                        ; result space (handle hi)
             pha                        ; result space (handle lo)
-            pea    $0013              ; size hi ($130000 = 19 × 64KB)
+            pea    $0015              ; size hi ($150000 = 21 × 64KB)
             pea    $0000              ; size lo
             lda    MyUserId
             pha                        ; user ID
@@ -6473,12 +6515,12 @@ Tbl_Fire
 ; =====================================================================
 ShapeInfo
 ;          baseShape, numAnim*256+maxDepth, animSpeed
-            da     24,0*256+16,0      ; tree:    base 24, 16 depths, 0 anim
-            da     62,0*256+8,0       ; rock:    base 62, 8 depths,  0 anim
-            da     78,0*256+14,0      ; bush:    base 78, 14 depths, 0 anim
+            da     SSLOT_BASE,0,0     ; scenery slot 0 (nature 0): set by LoadSets
+            da     SSLOT_BASE+16,0,0  ; scenery slot 1 (nature 1)
+            da     SSLOT_BASE+32,0,0  ; scenery slot 2 (nature 2)
             da     51,0*256+11,0      ; bullet:  base 51, 11 depths, 0 anim
             da     40,0*256+11,0      ; explo:   base 40, 11 depths, 0 anim
-            da     ESLOT_BASE,0,0     ; enemy slot 0 ($83): set by LoadEnemySet
+            da     ESLOT_BASE,0,0     ; enemy slot 0 ($83): set by LoadSets
             da     ESLOT_BASE+16,0,0  ; enemy slot 1 ($84)
             da     ESLOT_BASE+32,0,0  ; enemy slot 2 ($85)
             da     FIRE_BASE,6*256+15,0 ; ebullet: spun player shot (see EB_SPIN_DEPTHS)
@@ -6486,15 +6528,16 @@ ShapeInfo
             da     MID_BASE,0*256+15,0  ; drgnBody: Mid sprites, 15 depths
             da     BACK_BASE,0*256+16,0 ; drgnBodyB: Back sprites, 16 depths
             da     ESLOT_BASE+48,0,0  ; enemy slot 3 ($8A)
+            da     SSLOT_BASE+48,0,0  ; scenery slot 3 ($8B)
 
 ; =====================================================================
 ; ObjFlags — behaviour flags per object type, same order as ShapeInfo
 ; (index = NatToIdx2(nature)). See OF_* and docs/level-format.md.
 ; =====================================================================
 ObjFlags
-            da     OF_SOLID+OF_SHOOT+OF_TALL          ; tree
-            da     OF_SOLID+OF_SHOOT                  ; rock
-            da     OF_SHOOT                           ; bush
+            da     0                                  ; scenery slot 0 (from its .SPR)
+            da     0                                  ; scenery slot 1
+            da     0                                  ; scenery slot 2
             da     0                                  ; player bullet
             da     0                                  ; explosion
             da     0                                  ; enemy slot 0 (from its .SPR)
@@ -6505,6 +6548,7 @@ ObjFlags
             da     OF_SOLID+OF_SHOOT                  ; dragon body (Mid): absorbs shots
             da     OF_SOLID+OF_SHOOT                  ; dragon body (Back): absorbs shots
             da     0                                  ; enemy slot 3
+            da     0                                  ; scenery slot 3
 
 ; Ping-pong animation table: 0,1,2,3 with delay at peak before reversing
 ; Sequence: 0,1,2,3,3,3,2,1  (hold frame 3 for 3 ticks, then reverse)
@@ -6526,20 +6570,14 @@ AssetTbl
             adrl   _pSHAPER
             adrl   $400000         ; MOUNT
             adrl   _pMOUNT
-            adrl   $410000         ; PIC/TREE.SHAPE
-            adrl   _pTREE
             adrl   $412800         ; PIC/EXPLO.SHP
             adrl   _pEXPLO
             adrl   $414000         ; PIC/TIR.SHP
             adrl   _pTIR
-            adrl   $414400         ; PIC/PIERRE.SHP
-            adrl   _pPIERRE
             adrl   $415000         ; PIC/NUM.SHP
             adrl   _pNUM
             adrl   $416000         ; PIC/OMBRE.SHP
             adrl   _pOMBRE
-            adrl   $417000         ; PIC/BUISSON.SHP
-            adrl   _pBUISSO
             adrl   $41A200         ; PIC2/DIVERS.SHP
             adrl   _pDIVERS
             adrl   $425000         ; DRAGON/FACE.SHP
@@ -6568,20 +6606,14 @@ _pSHAPER    da    9
             asc   'SHAPE.RUN'
 _pMOUNT     da    5
             asc   'MOUNT'
-_pTREE      da    14
-            asc   'PIC/TREE.SHAPE'
 _pEXPLO     da    13
             asc   'PIC/EXPLO.SHP'
 _pTIR       da    11
             asc   'PIC/TIR.SHP'
-_pPIERRE    da    14
-            asc   'PIC/PIERRE.SHP'
 _pNUM       da    11
             asc   'PIC/NUM.SHP'
 _pOMBRE     da    13
             asc   'PIC/OMBRE.SHP'
-_pBUISSO    da    15
-            asc   'PIC/BUISSON.SHP'
 _pSHIP      da    13
             asc   'PIC2/SHIP.SHP'
 _pTRIDEN    da    16
@@ -6846,7 +6878,7 @@ _spX        ds     2
 _spAlt      ds     2
 _spFlags    ds     2
 _gStep      ds     2                ; ground scroll step this frame
-Shape_Largeur ds   256              ; width in bytes per shape number (set by CompileOneType)
+Shape_Largeur ds   NUM_SHAPES       ; width in bytes per shape number (set by CompileOneType)
 
 WaveTimer   da     90               ; (legacy, unused by script system)
 WaveType    da     0                ; (legacy, unused by script system)
@@ -7140,7 +7172,7 @@ Decalage_Y  dfb    56,44,34,28,22,18,15,12,10,8,6,5,4,3,2,1
 ; (0-23: damier/man, unused)
 ; =====================================================================
 Shape_Hauteur
-            ds     256,0          ; set by CompileOneType (= row count)
+            ds     NUM_SHAPES,0   ; set by CompileOneType (= row count)
 
 ; =====================================================================
 ; MULTI lookup tables (FTA's SPACE.S)

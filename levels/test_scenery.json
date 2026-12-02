@@ -1,0 +1,26 @@
+{
+  "name": "Scenery set test: towers (indestructible type), tree, bush and rock in all 4 scenery slots",
+  "theme": 0,
+  "speed": 16,
+  "scenery": ["tower", "tree", "bush", "rock"],
+  "probe_steps": [1, 6, 12, 31, 56, 90, 110, 140, 170, 200, 225],
+  "probe_trace": true,
+  "probe_frames": 230,
+  "probe_invincible": true,
+  "probe_fire": [7, 32, 57, 77],
+  "events": [
+    { "dist": 2,   "op": "place", "type": "tower", "x": 0,
+      "expect_shot": "survives", "why": "towers are indestructible (type flag)" },
+    { "dist": 27,  "op": "place", "type": "tree", "x": 0,
+      "expect_shot": "destroyed", "why": "tree in scenery slot 1" },
+    { "dist": 52,  "op": "place", "type": "bush", "x": 0,
+      "expect_shot": "destroyed", "why": "bush in scenery slot 2" },
+    { "dist": 77,  "op": "place", "type": "rock", "x": 0,
+      "expect_shot": "destroyed", "why": "rock in scenery slot 3 (nature $8B)" },
+    { "dist": 95,  "op": "place", "type": "tower", "x": -30 },
+    { "dist": 95,  "op": "place", "type": "tower", "x": 30 },
+    { "dist": 115, "op": "ambient", "density": 40, "spread": 60,
+      "mix": [ { "type": "tower", "weight": 1 }, { "type": "tree", "weight": 2 } ] },
+    { "dist": 230, "op": "end" }
+  ]
+}

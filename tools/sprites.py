@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Enemy sprite types: import images, pack .SPR files the game loads per
-level (docs/sprites.md).
+"""Sprite types (enemies and scenery): import images, pack .SPR files the
+game loads per level (docs/sprites.md).
 
 Usage:
     python3 tools/sprites.py import NAME IMAGE.png [options]
@@ -11,14 +11,18 @@ Usage:
           --width PX        depth-0 width in pixels (default 64)
           --height ROWS     depth-0 height in rows (default: from the image,
                             corrected for the IIgs's taller pixels)
-          --depths N        depth sizes (default 15; farther uses the smallest)
+          --kind K          enemy (default) or scenery (static obstacles: no
+                            animation, 16 depths, default flags solid,shoot)
+          --depths N        depth sizes (default 15, scenery 16; farther
+                            uses the smallest; scenery appears at the last)
           --anim A.png ...  animation frames shown at depth 0 (or while a
                             path holds it open); spread over the engine's 4
           --anim-speed N    animation rate (default 2)
           --key RRGGBB      background colour (default: the image's alpha,
                             else its top-left pixel)
           --colours 1,2,..  palette slots to use (default all sprite-safe)
-          --flags a,b       solid, shoot, tall, fly (default solid,shoot,fly)
+          --flags a,b       solid, shoot, tall, fly, indestructible
+                            (default solid,shoot,fly; scenery solid,shoot)
           --file NAME.SPR   disk file name (default from NAME)
           --force           replace an existing type
     python3 tools/sprites.py build [--src <asset dir>] [--out build/SPR]
@@ -40,7 +44,8 @@ under sprites/) or "source_shp" (an FTA .SHP file), and lists its frames:
     4  depths         (depth sizes; depths past the last use the smallest)
     5  anim frames    (frames 0..n-1 animate at depth 0; 0 = none)
     6  anim speed     (frame clock right-shift: 1 = every 2 frames, ...)
-    7  flags          (OF_* bits: 1 solid, 2 shootable, 4 tall, $10 flying)
+    7  flags          (OF_* bits: 1 solid, 2 shootable, 4 tall, $10 flying,
+                       $20 indestructible: shots stop on it, it never breaks)
     8  data offset    (word: where the pixel data starts)
    10  reserved word
    12  frame table    (frame count x 3 words: offset into the data, rows,
@@ -63,7 +68,8 @@ SPR_MAX_BYTES = 16384        # each slot's load buffer
 SLOT_CODE = 32768            # each slot's built (compiled) code
 CODE_PER_BYTE = 3            # built code is roughly 2-3x the pixel bytes
 ANIM_FRAMES = 4              # Print_Shape's ping-pong plays frames 0-3
-FLAGS = {"solid": 0x01, "shoot": 0x02, "tall": 0x04, "fly": 0x10}
+FLAGS = {"solid": 0x01, "shoot": 0x02, "tall": 0x04, "fly": 0x10, "indestructible": 0x20}
+KINDS = ("enemy", "scenery")    # which slots a type loads into (levels: "enemies"/"scenery")
 CLEAR = 0xE                  # transparent colour index
 ASPECT = 1.2                 # SHR pixels are ~1.2x taller than wide
 DECALAGE = [56, 44, 34, 28, 22, 18, 15, 12, 10, 8, 6, 5, 4, 3, 2, 1]
@@ -110,6 +116,10 @@ def check_type(t):
                           "(the engine's animation plays 4 frames)")
     if not t["depths"] >= 1:
         raise SpriteError(f"{name}: needs at least one depth size")
+    if t.get("kind", "enemy") not in KINDS:
+        raise SpriteError(f"{name}: kind must be one of {', '.join(KINDS)}")
+    if t.get("kind") == "scenery" and t["anim_frames"]:
+        raise SpriteError(f"{name}: scenery doesn't animate (anim_frames must be 0)")
     f = t["file"]
     if not (f.endswith(".SPR") and 5 <= len(f) <= 12 and f[:-4].isalnum() and f[:-4].isupper()):
         raise SpriteError(f"{name}: file must be up to 8 capital letters/digits + .SPR")
@@ -300,15 +310,20 @@ def preview(t, out=None):
     return path
 
 
-def import_image(name, image, width=64, height=None, depths=15, anim=(), anim_speed=2,
-                 key=None, colours=None, flags=("solid", "shoot", "fly"), file=None,
-                 force=False):
-    """Make sprite type `name` from an image (see the module doc)."""
+def plan_import(name, image, width=64, height=None, depths=None, anim=(), anim_speed=2,
+                key=None, colours=None, flags=None, file=None, kind="enemy"):
+    """Everything import_image makes, without writing anything: returns
+    (type dict, frames as rows of colour indices, packed .SPR bytes)."""
     if not name.isidentifier() or name != name.lower():
         raise SpriteError("name: lowercase letters, digits and _")
-    tpath = os.path.join(SPRITE_DIR, name + ".json")
-    if os.path.exists(tpath) and not force:
-        raise SpriteError(f"{tpath} exists (use --force to replace it)")
+    if kind not in KINDS:
+        raise SpriteError(f"kind: one of {', '.join(KINDS)}")
+    if kind == "scenery" and anim:
+        raise SpriteError("scenery doesn't animate (no --anim)")
+    if depths is None:      # scenery appears at the horizon: all 16 depths
+        depths = 16 if kind == "scenery" else 15
+    if flags is None:
+        flags = ("solid", "shoot") if kind == "scenery" else ("solid", "shoot", "fly")
     allowed = sorted(colours) if colours else sorted(PALETTE)
     for c in allowed:
         if c not in PALETTE:
@@ -330,6 +345,28 @@ def import_image(name, image, width=64, height=None, depths=15, anim=(), anim_sp
         pick = [srcs[round(i * (len(srcs) - 1) / (ANIM_FRAMES - 1))] for i in range(ANIM_FRAMES)]
         frames += [render(s, sizes[0][0], sizes[0][1], allowed) for s in pick]
     frames += [render(src, w, h, allowed) for w, h in sizes]
+    t = {"name": name, "kind": kind, "file": file or (name.upper()[:8] + ".SPR"),
+         "source_frames": name,
+         "source_image": os.path.relpath(os.path.abspath(image), ROOT),
+         "depths": depths, "anim_frames": n_anim, "anim_speed": anim_speed if n_anim else 0,
+         "flags": list(flags),
+         "frames": [{"rows": len(f), "bytes": len(f[0]) // 2} for f in frames]}
+    check_type(t)
+    data = b"".join(rows_to_bytes(f) for f in frames)
+    offs, o = [], 0
+    for f in frames:
+        offs.append(o)
+        o += len(f) * len(f[0]) // 2
+    tp = dict(t, frames=[dict(fr, offset=off) for fr, off in zip(t["frames"], offs)])
+    return t, frames, pack(tp, data)
+
+
+def import_image(name, image, force=False, **opts):
+    """Make sprite type `name` from an image (see the module doc)."""
+    tpath = os.path.join(SPRITE_DIR, name + ".json")
+    if os.path.exists(tpath) and not force:
+        raise SpriteError(f"{tpath} exists (use --force to replace it)")
+    t, frames, spr = plan_import(name, image, **opts)
     fdir = os.path.join(SPRITE_DIR, name)
     os.makedirs(fdir, exist_ok=True)
     for old in os.listdir(fdir):
@@ -337,14 +374,6 @@ def import_image(name, image, width=64, height=None, depths=15, anim=(), anim_sp
             os.remove(os.path.join(fdir, old))
     for i, f in enumerate(frames):
         frame_png(f, os.path.join(fdir, f"{i:02d}.png"))
-    t = {"name": name, "file": file or (name.upper()[:8] + ".SPR"), "source_frames": name,
-         "source_image": os.path.relpath(os.path.abspath(image), ROOT),
-         "depths": depths, "anim_frames": n_anim, "anim_speed": anim_speed if n_anim else 0,
-         "flags": list(flags),
-         "frames": [{"rows": len(f), "bytes": len(f[0]) // 2} for f in frames]}
-    check_type(t)
-    tp, data = pixels_from_frames(t)
-    spr = pack(tp, data)
     json.dump(t, open(tpath, "w"), indent=1)
     open(tpath, "a").write("\n")
     pv = preview(t)
@@ -354,23 +383,34 @@ def import_image(name, image, width=64, height=None, depths=15, anim=(), anim_sp
 
 
 def report(t, frames, spr):
+    for line in report_lines(t, frames, spr):
+        print(line)
+
+
+def report_lines(t, frames, spr):
+    out = []
     used = {}
     for f in frames:
         for r in f:
             for c in r:
                 if c != CLEAR:
                     used[c] = used.get(c, 0) + 1
-    code = CODE_PER_BYTE * (len(spr) - 12 - 6 * len(frames))
-    print(f"{t['name']}: {len(frames)} frames ({t['anim_frames']} animation, "
-          f"{t['depths']} depths), depth 0 {len(frames[t['anim_frames']][0])}x"
-          f"{len(frames[t['anim_frames']])} px; {len(spr)} bytes packed "
-          f"(slot buffer {SPR_MAX_BYTES}); built code about {code} bytes (slot {SLOT_CODE})")
+    code = code_estimate(spr, frames)
+    out.append(f"{t['name']}: {len(frames)} frames ({t['anim_frames']} animation, "
+               f"{t['depths']} depths), depth 0 {len(frames[t['anim_frames']][0])}x"
+               f"{len(frames[t['anim_frames']])} px; {len(spr)} bytes packed "
+               f"(slot buffer {SPR_MAX_BYTES}); built code about {code} bytes (slot {SLOT_CODE})")
     if code > SLOT_CODE:
-        print("WARNING: probably too big for a slot: try a smaller --width or fewer depths")
+        out.append("WARNING: probably too big for a slot: try a smaller --width or fewer depths")
     total = sum(used.values())
     for c in sorted(used, key=lambda c: -used[c]):
         note = f"  (also {SHARED[c]})" if c in SHARED else ""
-        print(f"  colour {c:X} #{GAME_RGB12[c]:03X}: {100 * used[c] / total:4.1f}%{note}")
+        out.append(f"  colour {c:X} #{GAME_RGB12[c]:03X}: {100 * used[c] / total:4.1f}%{note}")
+    return out
+
+
+def code_estimate(spr, frames):
+    return CODE_PER_BYTE * (len(spr) - 12 - 6 * len(frames))
 
 
 def build(src, out):
@@ -411,11 +451,13 @@ def main():
             import_image(
                 args[1], args[2], width=int(opt(args, "--width", 64)),
                 height=int(opt(args, "--height")) if "--height" in args else None,
-                depths=int(opt(args, "--depths", 15)), anim=opt(args, "--anim", [], "*"),
+                depths=int(opt(args, "--depths")) if "--depths" in args else None,
+                anim=opt(args, "--anim", [], "*"),
                 anim_speed=int(opt(args, "--anim-speed", 2)), key=opt(args, "--key"),
                 colours=[int(c, 16) for c in cols.split(",")] if cols else None,
-                flags=opt(args, "--flags", "solid,shoot,fly").split(","),
-                file=opt(args, "--file"), force="--force" in args)
+                flags=opt(args, "--flags").split(",") if "--flags" in args else None,
+                file=opt(args, "--file"), force="--force" in args,
+                kind=opt(args, "--kind", "enemy"))
         elif args[:1] == ["build"]:
             build(opt(args, "--src"), opt(args, "--out", os.path.join(ROOT, "build", "SPR")))
         elif args[:1] == ["preview"] and len(args) == 2:

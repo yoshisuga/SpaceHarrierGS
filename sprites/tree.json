@@ -1,0 +1,97 @@
+{
+ "name": "tree",
+ "kind": "scenery",
+ "file": "TREE.SPR",
+ "source_shp": "PIC/TREE.SHAPE",
+ "depths": 16,
+ "anim_frames": 0,
+ "anim_speed": 0,
+ "flags": [
+  "solid",
+  "shoot",
+  "tall"
+ ],
+ "note": "FTA demo tree: 16 depth sizes",
+ "frames": [
+  {
+   "offset": 0,
+   "rows": 121,
+   "bytes": 32
+  },
+  {
+   "offset": 3888,
+   "rows": 80,
+   "bytes": 22
+  },
+  {
+   "offset": 5664,
+   "rows": 60,
+   "bytes": 16
+  },
+  {
+   "offset": 6640,
+   "rows": 48,
+   "bytes": 12
+  },
+  {
+   "offset": 7232,
+   "rows": 40,
+   "bytes": 10
+  },
+  {
+   "offset": 7648,
+   "rows": 33,
+   "bytes": 10
+  },
+  {
+   "offset": 7984,
+   "rows": 29,
+   "bytes": 8
+  },
+  {
+   "offset": 8224,
+   "rows": 25,
+   "bytes": 8
+  },
+  {
+   "offset": 8432,
+   "rows": 23,
+   "bytes": 6
+  },
+  {
+   "offset": 8576,
+   "rows": 20,
+   "bytes": 6
+  },
+  {
+   "offset": 8704,
+   "rows": 19,
+   "bytes": 6
+  },
+  {
+   "offset": 8824,
+   "rows": 17,
+   "bytes": 6
+  },
+  {
+   "offset": 8936,
+   "rows": 17,
+   "bytes": 4
+  },
+  {
+   "offset": 9008,
+   "rows": 16,
+   "bytes": 4
+  },
+  {
+   "offset": 9080,
+   "rows": 15,
+   "bytes": 4
+  },
+  {
+   "offset": 9152,
+   "rows": 14,
+   "bytes": 4
+  }
+ ]
+}

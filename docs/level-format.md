@@ -21,7 +21,7 @@ is dead):
 
 | Event | Does |
 |---|---|
-| `place` | Put a tree, rock or bush at an exact x / altitude (optionally indestructible) |
+| `place` | Put a scenery object (one of the level's `scenery` types) at an exact x / altitude (optionally indestructible) |
 | `ambient` | Random scenery: weighted type mix, density, spread, altitude range per type |
 | `speed` | Forward speed (1-48; 16 = normal) |
 | `theme` | Colour theme (0-4) |
@@ -84,14 +84,21 @@ tables, indexed the same way:
 | `OF_SHOOT` | $02 | Player bullets can hit it |
 | `OF_TALL` | $04 | Bullet hits ignore altitude (tall objects) |
 | `OF_FLY` | $10 | Flying enemy: altitude scale floor of 12 (no horizon crush) |
+| `OF_INDESTR` | $20 | Scenery: indestructible wherever it spawns (placed or ambient) |
 
-Scenery types available now:
+Each level picks up to 4 scenery types with `"scenery": [...]` (sprite
+types with `"kind": "scenery"`, docs/sprites.md); `place` and `ambient`
+may only use those. Without `"scenery"` the level gets the default set:
 
-| Name | `type` | Depth sizes | Flags |
+| Name | Nature | Depth sizes | Flags |
 |------|--------|-------------|-------|
 | `tree` | 0 | 16 | SOLID, SHOOT, TALL |
 | `rock` | 1 | 8 | SOLID, SHOOT |
 | `bush` | 2 | 14 | SHOOT |
+
+Scenery slot *i* has nature 0, 1, 2 or `$8B`. Other types: `tower` (a
+placeholder column, 40x147 at depth 0, SOLID, SHOOT, TALL, INDESTRUCTIBLE),
+or any image imported with the sprite tool.
 
 An object always spawns at its farthest available depth (`depth sizes - 1`).
 For example, rocks only have 8 sizes, so they appear at depth 7.

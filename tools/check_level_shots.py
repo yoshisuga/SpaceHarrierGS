@@ -25,15 +25,12 @@ PLAY_BYTES = 128                      # 256 pixels of play area per row
 TOL = 2                               # snapshot pixels of tolerance
 SRC = os.path.join(os.path.dirname(__file__), "..", "App.Main.s")
 
-# nature -> (name, ShapeInfo base shape, depth count, frame table label)
-SCENERY = {0: ("tree", 24, 16, "Tbl_Tree"),
-           1: ("rock", 62, 8, "Tbl_Pierre"),
-           2: ("bush", 78, 14, "Tbl_Buisson")}
-# Enemy slot natures -> ShapeInfo index. Their sprites come from the set
-# the level loaded (sprites/*.json): base, depths, animation frames and
-# flags are read from the engine's tables (the probe's "eslots" record),
-# widths and heights from Shape_Largeur / Shape_Hauteur.
+# Enemy and scenery slot natures -> ShapeInfo index. Their sprites come
+# from the sets the level loaded (sprites/*.json): base, depths, animation
+# frames and flags are read from the engine's tables (the probe's "eslots"
+# record), widths and heights from Shape_Largeur / Shape_Hauteur.
 ESLOT_NATURES = {0x83: 5, 0x84: 6, 0x85: 7, 0x8A: 12}
+SSLOT_NATURES = {0x00: 0, 0x01: 1, 0x02: 2, 0x8B: 13}
 OF_FLY = 0x10
 SLOTS = {}              # nature -> dict(base, depths, anim, flags), set in main
 SIZES = {}              # "largeur"/"hauteur": per shape number
@@ -49,7 +46,7 @@ def load_source_tables():
     m = re.search(r"^Decalage_Y\s+dfb\s+([\d,\s]+)", src, re.M)
     decal = [int(v) for v in m.group(1).replace(" ", "").split(",") if v]
     frames = {}
-    for _, (_, _, n, label) in list(SCENERY.items()) + list(AUX.items()):
+    for _, (_, _, n, label) in AUX.items():
         block = src.split("\n" + label + "\n", 1)[1]
         rows = re.findall(r"^\s+da\s+([$\w]+),\s*([$\w]+),\s*([$\w]+)", block, re.M)[:n]
         conv = lambda v: int(v[1:], 16) if v.startswith("$") else int(v)
@@ -80,22 +77,16 @@ def animated(o):
 
 
 def checked(n):
-    return n in SCENERY or n in SLOTS
+    return n in SLOTS
 
 
 def expected_box(obj, shot, decal, frames, hauteur):
     """Mirror of Print_Shape. Returns dict or None if the engine skips it."""
     depth = obj["depth"]
-    if obj["nature"] in SLOTS:
-        s = SLOTS[obj["nature"]]
-        name, fly = s["name"], s["flags"] & OF_FLY
-        shape = s["base"] + s["anim"] + min(depth, s["depths"] - 1)
-        nlgn, ncol = SIZES["hauteur"][shape], SIZES["largeur"][shape]
-    else:
-        name, base, ndepth, label = SCENERY[obj["nature"]]
-        fly = False
-        shape = base + min(depth, ndepth - 1)
-        _, nlgn, ncol = frames[label][min(depth, ndepth - 1)]
+    s = SLOTS[obj["nature"]]
+    name, fly = s["name"], s["flags"] & OF_FLY
+    shape = s["base"] + s["anim"] + min(depth, s["depths"] - 1)
+    nlgn, ncol = SIZES["hauteur"][shape], SIZES["largeur"][shape]
     d4 = scale4(obj, decal)
     delta = s16((obj["hori"] - shot["cx"]) & 0xFFFF)
     proj = min(abs(delta), 255) * d4 >> 6
@@ -120,7 +111,7 @@ def aux_box(obj, shot, decal, frames, hauteur):
         shape = SLOTS[obj["nature"]]["base"]
         nlgn, ncol = SIZES["hauteur"][shape], SIZES["largeur"][shape]
     else:
-        name, base, n, label = AUX.get(obj["nature"]) or SCENERY[obj["nature"]]
+        name, base, n, label = AUX[obj["nature"]]
         if obj["nature"] == 0x86:            # enemy bullet: rotation frames at depth 0
             d = min(depth, 14)
             idx = d * 6 if d < 6 else 36 + (d - 6)       # spin frames share one box size
@@ -233,11 +224,13 @@ def main():
     hauteur = es["hauteur"]
     SIZES.update(largeur=es["largeur"], hauteur=es["hauteur"])
     si = es["shapeinfo"]
-    for nat, idx in ESLOT_NATURES.items():
-        base, md, speed = si[idx * 3:idx * 3 + 3]
-        if base != 40:                   # 40 = explosion fallback: slot empty
-            SLOTS[nat] = {"name": f"es{list(ESLOT_NATURES).index(nat)}", "base": base, "depths": md & 0xFF,
-                          "anim": md >> 8, "flags": es["objflags"][idx]}
+    for prefix, natures in (("es", ESLOT_NATURES), ("ss", SSLOT_NATURES)):
+        for nat, idx in natures.items():
+            base, md, speed = si[idx * 3:idx * 3 + 3]
+            if base != 40:               # 40 = explosion fallback: slot empty
+                SLOTS[nat] = {"name": f"{prefix}{list(natures).index(nat)}", "base": base,
+                              "depths": md & 0xFF, "anim": md >> 8,
+                              "flags": es["objflags"][idx]}
     shots = [l for l in lines if l["type"] == "shot"]
     report, failures, thumbs = [], 0, []
     images = {s["index"]: Image.open(os.path.join(snapdir, f"{s['index']:04d}.png")).convert("RGB")
@@ -315,7 +308,7 @@ def main():
         draw_img = img.copy()
         d = ImageDraw.Draw(draw_img)
         for o, e in exp:
-            nm = SLOTS[o['nature']]['name'] if o['nature'] in SLOTS else SCENERY[o['nature']][0]
+            nm = SLOTS[o['nature']]['name']
             tag = f"  slot {o['slot']} {nm:4s} x={s16((o['hori'] - shot['cx']) & 0xFFFF):+4d} " \
                   f"depth={o['depth']:2d} z={o['z']:3d} alt={o['alt']:3d}"
             if not e:

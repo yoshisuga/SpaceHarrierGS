@@ -1,0 +1,56 @@
+{
+ "name": "rock",
+ "kind": "scenery",
+ "file": "ROCK.SPR",
+ "source_shp": "PIC/PIERRE.SHP",
+ "depths": 8,
+ "anim_frames": 0,
+ "anim_speed": 0,
+ "flags": [
+  "solid",
+  "shoot"
+ ],
+ "note": "FTA demo rock: 8 depth sizes",
+ "frames": [
+  {
+   "offset": 0,
+   "rows": 29,
+   "bytes": 38
+  },
+  {
+   "offset": 1106,
+   "rows": 20,
+   "bytes": 24
+  },
+  {
+   "offset": 1590,
+   "rows": 14,
+   "bytes": 18
+  },
+  {
+   "offset": 1846,
+   "rows": 11,
+   "bytes": 16
+  },
+  {
+   "offset": 2026,
+   "rows": 10,
+   "bytes": 14
+  },
+  {
+   "offset": 2170,
+   "rows": 9,
+   "bytes": 12
+  },
+  {
+   "offset": 2282,
+   "rows": 7,
+   "bytes": 10
+  },
+  {
+   "offset": 2356,
+   "rows": 6,
+   "bytes": 10
+  }
+ ]
+}

@@ -24,13 +24,13 @@ MAX_SIZE = 0x8000          # LEVEL_BASE $438000 .. $43FFFF
 (OP_END, OP_SPEED, OP_AMBIENT, OP_PLACE, OP_THEME, OP_LOOP, OP_WAVE, OP_FORMATION,
  OP_BOSS) = range(9)
 
-# Object types available to levels: name -> (nature code, depth sizes).
-# Keep in sync with ShapeInfo / ObjFlags in App.Main.s.
-TYPES = {
-    "tree": (0, 16),
-    "rock": (1, 8),
-    "bush": (2, 14),
-}
+# Scenery sprite slots (docs/sprites.md): a level's "scenery" (up to 4
+# types from sprites/*.json with "kind": "scenery") are loaded into the
+# engine's scenery slots; slot i's objects have nature SSLOT_NATURES[i].
+SSLOT_NATURES = [0x00, 0x01, 0x02, 0x8B]
+DEFAULT_SCENERY = ["tree", "rock", "bush"]       # the engine's default set
+# Scenery types available to this level's place/ambient: name -> nature
+TYPES = {}
 
 # Enemy sprite slots (docs/sprites.md): a level's "enemies" (up to 4
 # types from sprites/*.json) are loaded into the engine's slots at level
@@ -109,8 +109,9 @@ def u8(v, what):
 
 def type_code(name, where):
     if name not in TYPES:
-        raise LevelError(f"{where}: unknown type '{name}' (known: {', '.join(TYPES)})")
-    return TYPES[name][0]
+        raise LevelError(f"{where}: scenery type '{name}' is not in this level's "
+                         f"\"scenery\" ({', '.join(TYPES)})")
+    return TYPES[name]
 
 
 def speed_val(v, where):
@@ -642,22 +643,29 @@ def encode_event(ev, idx):
     raise LevelError(f"{where}: unknown op '{op}'")
 
 
-def enemy_set(src):
-    """The level's enemy types -> (name -> nature, set table bytes or b"").
-    Without "enemies" the engine's default set is used (no table)."""
-    names = src.get("enemies")
+def sprite_set(src, key="enemies"):
+    """A level's sprite set: "enemies" or "scenery" -> (name -> nature,
+    set table bytes or b""). Without the key the engine's default set is
+    used (no table)."""
+    kind = "enemy" if key == "enemies" else "scenery"
+    natures = ESLOT_NATURES if key == "enemies" else SSLOT_NATURES
+    default = DEFAULT_ENEMIES if key == "enemies" else DEFAULT_SCENERY
+    names = src.get(key)
     explicit = names is not None
-    names = DEFAULT_ENEMIES if names is None else names
+    names = default if names is None else names
     known = sprites.registry()
-    if not isinstance(names, list) or not 1 <= len(names) <= len(ESLOT_NATURES):
-        raise LevelError(f"enemies: a list of 1-{len(ESLOT_NATURES)} sprite types")
+    if not isinstance(names, list) or not 1 <= len(names) <= len(natures):
+        raise LevelError(f"{key}: a list of 1-{len(natures)} sprite types")
     if len(set(names)) != len(names):
-        raise LevelError("enemies: each type once")
+        raise LevelError(f"{key}: each type once")
     for n in names:
         if n not in known:
-            raise LevelError(f"enemies: unknown sprite type '{n}' "
+            raise LevelError(f"{key}: unknown sprite type '{n}' "
                              f"(sprites/*.json: {', '.join(known)})")
-    nat = {n: ESLOT_NATURES[i] for i, n in enumerate(names)}
+        if known[n].get("kind", "enemy") != kind:
+            raise LevelError(f"{key}: '{n}' is a {known[n].get('kind', 'enemy')} type, "
+                             f"not {kind}")
+    nat = {n: natures[i] for i, n in enumerate(names)}
     if not explicit:
         return nat, b""
     table = bytearray([len(names)])
@@ -665,14 +673,29 @@ def enemy_set(src):
         path = ("SPR/" + known[n]["file"]).encode()
         table += struct.pack("<H", len(path)) + path
     if len(table) > ESET_MAX:
-        raise LevelError("enemies: sprite file names too long for the set table")
+        raise LevelError(f"{key}: sprite file names too long for the set table")
     return nat, bytes(table) + bytes(ESET_MAX - len(table))
 
 
+def scenery_types(src):
+    """For checkers: the level's scenery (name -> nature, nature -> depth
+    sizes), from its "scenery" set or the default one."""
+    nat, _ = sprite_set(src, "scenery")
+    reg = sprites.registry()
+    return nat, {v: reg[k]["depths"] for k, v in nat.items()}
+
+
+def enemy_set(src):
+    return sprite_set(src, "enemies")
+
+
 def compile_level(src):
-    nat, eset = enemy_set(src)
+    nat, eset = sprite_set(src, "enemies")
     ENEMIES.clear()
     ENEMIES.update(nat)
+    snat, sset = sprite_set(src, "scenery")
+    TYPES.clear()
+    TYPES.update(snat)
     theme = src.get("theme", 0xFF)
     if theme != 0xFF and not 0 <= theme < NUM_THEMES:
         raise LevelError(f"header: theme must be 0-{NUM_THEMES - 1}")
@@ -723,10 +746,12 @@ def compile_level(src):
         last = events[order[-1]].get("dist", 0) if events else 0
         body += struct.pack("<HBB", last, OP_END, 4)
     first_event = bbase + len(bdata)
-    eset_off = HEADER_SIZE + len(ptab) + len(pdata) + len(bdata) + len(body) if eset else 0
-    header = MAGIC + struct.pack("<BBHHHH2x", VERSION, theme, speed, first_event, ptab_off,
-                                 eset_off)
-    data = header + ptab + pdata + bdata + body + eset
+    end = HEADER_SIZE + len(ptab) + len(pdata) + len(bdata) + len(body)
+    eset_off = end if eset else 0
+    sset_off = end + len(eset) if sset else 0
+    header = MAGIC + struct.pack("<BBHHHHH", VERSION, theme, speed, first_event, ptab_off,
+                                 eset_off, sset_off)
+    data = header + ptab + pdata + bdata + body + eset + sset
     if len(data) > MAX_SIZE:
         raise LevelError(f"level is {len(data)} bytes, max {MAX_SIZE}")
     return bytes(data)
@@ -736,7 +761,7 @@ def dump(data):
     names = {OP_END: "END", OP_SPEED: "SPEED", OP_AMBIENT: "AMBIENT",
              OP_PLACE: "PLACE", OP_THEME: "THEME", OP_LOOP: "LOOP", OP_WAVE: "WAVE",
              OP_FORMATION: "FORMATION", OP_BOSS: "BOSS"}
-    ver, theme, speed, first, ptab, eset = struct.unpack_from("<BBHHHH", data, 4)
+    ver, theme, speed, first, ptab, eset, sset = struct.unpack_from("<BBHHHHH", data, 4)
     print(f"header: v{ver} theme={theme} speed={speed} first=${first:04X} "
           f"paths=${ptab:04X} size={len(data)}")
     if eset:
@@ -748,6 +773,15 @@ def dump(data):
         print(f"  enemy set at ${eset:04X}: {', '.join(files)}")
     else:
         print("  enemy set: engine default (ship, robot, trident)")
+    if sset:
+        n, p, files = data[sset], sset + 1, []
+        for _ in range(n):
+            ln = struct.unpack_from("<H", data, p)[0]
+            files.append(data[p + 2:p + 2 + ln].decode())
+            p += 2 + ln
+        print(f"  scenery set at ${sset:04X}: {', '.join(files)}")
+    else:
+        print("  scenery set: engine default (tree, rock, bush)")
     if ptab:
         n = struct.unpack_from("<H", data, ptab)[0]
         for i in range(n):
@@ -757,7 +791,7 @@ def dump(data):
             print(f"  path {i} at ${po:04X}: {frames} frames, loop "
                   f"{'none' if loop == 0xFFFF else loop}, fire at {fires}")
     p = first
-    while p < (eset or len(data)):
+    while p < (eset or sset or len(data)):
         dist, op, ln = struct.unpack_from("<HBB", data, p)
         print(f"  ${p:04X} dist={dist:5d} {names.get(op, op):8s} len={ln:2d} "
               f"{data[p + 4:p + ln].hex(' ')}")
