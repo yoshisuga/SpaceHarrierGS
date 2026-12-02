@@ -290,8 +290,10 @@ tools/runtests.sh           # every levels/test_*.json
 the ProDOS image with `./cadius`. FTA's original assets come from
 `$HOME/Downloads/SpaceHarrierGSSource/Space.Harrier/` (not in git).
 
-`tools/leveltest.sh` builds `test/test.hdv` (System 6 with the game as
-`SYSTEM/Start`). To play it in MAME (always windowed):
+`tools/leveltest.sh` and `tools/play.sh level.json` (no MAME run, no
+checks: a few seconds) build `test/test.hdv` (System 6 with the game as
+`SYSTEM/Start` and that level as `LEVELS/L1.LVL`). To play it in MAME
+(always windowed):
 
 ```bash
 ./appulator apple2gs -window -nomaximize -nodebug -ramsize 8M -sl7 cffa2 -hard1 test/test.hdv

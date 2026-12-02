@@ -53,6 +53,7 @@ collisions by real sprite overlap (player hits and shots).
 # edit levels/level1.json (the level on the game disk; the old engine-test level is levels/engine_test.json), then:
 ./build.sh                                     # compile level + game, update SpaceHarrier.2mg
 tools/leveltest.sh levels/test_formation.json  # run any level in MAME, checked; leaves it on test/test.hdv
+tools/play.sh levels/demo_showcase.json        # just put a level on test/test.hdv (no MAME run, no checks)
 tools/runtests.sh                              # run every levels/test_*.json
 ```
 

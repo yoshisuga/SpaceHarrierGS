@@ -13,6 +13,7 @@
 # path, which resolves to the boot volume when launched at startup).
 # Snapshots land in test/snap/apple2gs/NNNN.png.
 # MAME_LUA=path overrides the autoboot script (tools/leveltest.sh uses it).
+# MAME_NO_RUN=1 only builds test/test.hdv (tools/play.sh uses it).
 set -e
 cd "$(dirname "$0")/.."
 ROOT="$(pwd)"
@@ -54,6 +55,8 @@ for d in "$SRC"/*/; do
     "$CADIUS" CATALOG "$OUT/test.hdv" | grep -q "^  /$name/" \
         || { echo "ERROR: $VOL/$name missing from test disk" >&2; exit 1; }
 done
+
+[ -n "$MAME_NO_RUN" ] && exit 0
 
 # Use a copy of the user's IIgs battery RAM (Control Panel settings, incl.
 # system speed). A fresh RTC defaults to slow speed and the game crawls.
