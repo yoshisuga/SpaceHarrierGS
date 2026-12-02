@@ -5,7 +5,8 @@ python3 tools/editor/server.py        # then open http://localhost:8765/
 ```
 
 (or start `level-editor` from `.claude/launch.json`). Local only: the server
-listens on 127.0.0.1 and writes nothing but the levels you save.
+listens on 127.0.0.1 and writes nothing but the levels and sprite types you
+save. The sprite tool is at http://localhost:8765/sprites (docs/sprites.md).
 
 ## What it does
 

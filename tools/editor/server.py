@@ -14,6 +14,11 @@ engine would do with exactly the bytes that go on the disk.
   POST /api/level?name=x.json    save (only if it parses and compiles)
   POST /api/simulate             body = level JSON text -> frames + sprites
   GET  /api/sprite/<key>.png     a sprite's frames side by side (game colours)
+  GET  /sprites                  the sprite tool (import images, preview, save)
+  GET  /api/sprites              sprite types (sprites/*.json)
+  GET  /api/sprites/frames?name= a type's frames (PNG data URLs if imported)
+  POST /api/sprites/plan         body = import options + images: preview only
+  POST /api/sprites/save         same, and write sprites/<name>... (tools/sprites.py)
 
 Enemy types imported as PNG frames (tools/sprites.py import) are drawn
 with their art; other objects (FTA types, scenery, the dragon) as outlined
@@ -21,7 +26,10 @@ boxes of the engine's exact sizes. Nothing is written to the repository
 except levels you save.
 """
 import argparse
+import base64
 import io
+import shutil
+import tempfile
 import json
 import os
 import sys
@@ -42,9 +50,8 @@ LEVELS = os.path.join(ROOT, "levels")
 GAME_PAL = [0x000, 0x000, 0x466, 0x449, 0xADA, 0x092, 0x640, 0x699,
             0xD94, 0xFD4, 0xD40, 0x69D, 0x0D4, 0x062, None, 0xFFF]
 
-# Fixed (non-slot) natures: scenery and the dragon (sizes from App.Main.s)
-FIXED = {0: "tree", 1: "rock", 2: "bush", 0x87: "dragon_head", 0x88: "dragon_mid",
-         0x89: "dragon_back"}
+# Fixed (non-slot) natures: the dragon (sizes from App.Main.s)
+FIXED = {0x87: "dragon_head", 0x88: "dragon_mid", 0x89: "dragon_back"}
 
 ARGS = None
 _atlas = {}      # key -> (png bytes, layout)
@@ -95,7 +102,7 @@ def atlas(key):
             res = (None, [[0, 2 * f["bytes"], f["rows"]] for f in t["frames"]])
     else:
         nat = next(n for n, k in FIXED.items() if k == key)
-        res = (None, [[0, 2 * nb, r] for _, r, nb in levelsim.scenery_frames()[nat]])
+        res = (None, [[0, 2 * nb, r] for _, r, nb in levelsim.dragon_frames()[nat]])
     _atlas[key] = res
     return res
 
@@ -103,18 +110,20 @@ def atlas(key):
 def sprite_info(src):
     """nature -> drawing info for this level: key, frame sizes, depths,
     animation, fly, has_art."""
-    names = src.get("enemies") or levelc.DEFAULT_ENEMIES
     reg = sprites.registry()
     info = {}
-    for i, n in enumerate(names):
-        t = reg[n]
-        png, layout = atlas(n)
-        info[levelc.ESLOT_NATURES[i]] = {
-            "key": n, "frames": layout, "depths": t["depths"], "anim": t["anim_frames"],
-            "anim_speed": t["anim_speed"], "fly": "fly" in t["flags"], "art": png is not None}
+    for key, natures, default in (("enemies", levelc.ESLOT_NATURES, levelc.DEFAULT_ENEMIES),
+                                  ("scenery", levelc.SSLOT_NATURES, levelc.DEFAULT_SCENERY)):
+        for i, n in enumerate(src.get(key) or default):
+            t = reg[n]
+            png, layout = atlas(n)
+            info[natures[i]] = {
+                "key": n, "kind": t.get("kind", "enemy"), "frames": layout,
+                "depths": t["depths"], "anim": t["anim_frames"], "anim_speed": t["anim_speed"],
+                "fly": "fly" in t["flags"], "art": png is not None}
     for nat, key in FIXED.items():
         png, layout = atlas(key)
-        info[nat] = {"key": key, "frames": layout, "depths": len(layout), "anim": 0,
+        info[nat] = {"key": key, "kind": "boss", "frames": layout, "depths": len(layout), "anim": 0,
                      "anim_speed": 0, "fly": False, "art": png is not None}
     return info
 
@@ -150,6 +159,131 @@ def simulate(text):
             "events": events, "size": len(data)}
 
 
+# ---------------------------------------------------------------- sprite tool
+
+def png_data_url(rows):
+    """Frame rows (colour indices) -> PNG data URL at game size."""
+    from PIL import Image
+    h, w = len(rows), len(rows[0])
+    im = Image.new("RGBA", (w, h))
+    im.putdata([(0, 0, 0, 0) if c == sprites.CLEAR else sprites.PALETTE[c] + (255,)
+                for row in rows for c in row])
+    buf = io.BytesIO()
+    im.save(buf, "PNG")
+    return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+
+
+def sprite_list():
+    """{"types": [...], "palette": {"1": "#000000", ...}} for the sprite tool."""
+    out = []
+    for name, t in sprites.registry().items():
+        f0 = t["frames"][t["anim_frames"]]
+        out.append({"name": name, "kind": t.get("kind", "enemy"), "file": t["file"],
+                    "depths": t["depths"], "anim": t["anim_frames"], "flags": t["flags"],
+                    "size": [2 * f0["bytes"], f0["rows"]], "frames": len(t["frames"]),
+                    "imported": "source_frames" in t, "source": t.get("source_image"),
+                    "anim_speed": t["anim_speed"]})
+    pal = {f"{i:X}": "#%02x%02x%02x" % c for i, c in sprites.PALETTE.items()}
+    return {"types": out, "palette": pal, "shared": {f"{k:X}": v for k, v in sprites.SHARED.items()},
+            "decalage": sprites.DECALAGE}
+
+
+def sprite_source(name):
+    """The image an imported type was made from (if it's in the repo)."""
+    t = sprites.registry()[name]
+    p = os.path.normpath(os.path.join(ROOT, t.get("source_image") or ""))
+    if not t.get("source_image") or not p.startswith(ROOT + os.sep) or not os.path.isfile(p):
+        raise ValueError("no source image for " + name)
+    ext = os.path.splitext(p)[1].lower()
+    mime = {v: k for k, v in IMAGE_EXT.items()}.get(ext, "image/png")
+    return open(p, "rb").read(), mime
+
+
+def sprite_frames(name):
+    """An existing type's frames: PNG data URLs for imported types, sizes
+    for the others (FTA types are not drawn here)."""
+    t = sprites.registry()[name]
+    rows = None
+    if "source_frames" in t:
+        rows = [sprites.read_frame_png(p) for p in sprites.frame_paths(t)]
+    frames = []
+    for i, f in enumerate(t["frames"]):
+        frames.append({"w": 2 * f["bytes"], "h": f["rows"],
+                       "png": png_data_url(rows[i]) if rows else None})
+    return {"type": t, "frames": frames}
+
+
+IMAGE_EXT = {"image/png": ".png", "image/gif": ".gif", "image/jpeg": ".jpg",
+             "image/bmp": ".bmp", "image/webp": ".webp"}
+
+
+def save_upload(data_url, path_noext):
+    head, _, b64 = data_url.partition(",")
+    mime = head[5:].split(";")[0]
+    if mime not in IMAGE_EXT:
+        raise ValueError(f"unsupported image type {mime or '?'} (PNG, GIF, JPEG, BMP, WebP)")
+    path = path_noext + IMAGE_EXT[mime]
+    with open(path, "wb") as f:
+        f.write(base64.b64decode(b64))
+    return path
+
+
+def import_opts(req):
+    o = {"width": int(req.get("width") or 64), "kind": req.get("kind", "enemy"),
+         "anim_speed": int(req.get("anim_speed") or 2)}
+    if req.get("height"):
+        o["height"] = int(req["height"])
+    if req.get("depths"):
+        o["depths"] = int(req["depths"])
+    if req.get("flags") is not None:
+        o["flags"] = list(req["flags"])
+    if req.get("key"):
+        o["key"] = req["key"].lstrip("#")
+    if req.get("colours"):
+        o["colours"] = [int(c, 16) for c in req["colours"]]
+    if req.get("file"):
+        o["file"] = req["file"]
+    return o
+
+
+def sprite_import(req, save):
+    """Preview (save=False: nothing written) or save an import. The images
+    come as data URLs; saved ones go to sprites/src/<name>[_b,_c...]."""
+    name = req.get("name", "")
+    if not req.get("image"):
+        raise ValueError("choose an image")
+    tmp = tempfile.mkdtemp(prefix="sprimport")
+    try:
+        base = os.path.join(sprites.SPRITE_DIR, "src", name) if save else os.path.join(tmp, "a")
+        if save:
+            if not name.isidentifier() or name != name.lower():
+                raise ValueError("name: lowercase letters, digits and _")
+            exists = os.path.exists(os.path.join(sprites.SPRITE_DIR, name + ".json"))
+            if exists and not req.get("force"):
+                raise ValueError(f"sprite type '{name}' exists: tick 'replace' to overwrite it")
+            os.makedirs(os.path.dirname(base), exist_ok=True)
+        image = save_upload(req["image"], base)
+        anim = [save_upload(a, f"{base}_{chr(98 + i)}") for i, a in enumerate(req.get("anim") or [])]
+        opts = import_opts(req)
+        if save:
+            buf = io.StringIO()
+            old, sys.stdout = sys.stdout, buf
+            try:
+                sprites.import_image(name, image, anim=anim, force=True, **opts)
+            finally:
+                sys.stdout = old
+            _atlas.pop(name, None)
+        t, frames, spr = sprites.plan_import(name or "preview", image, anim=anim, **opts)
+        code = sprites.code_estimate(spr, frames)
+        return {"type": t, "frames": [{"w": len(f[0]), "h": len(f), "png": png_data_url(f)}
+                                      for f in frames],
+                "report": sprites.report_lines(t, frames, spr), "packed": len(spr),
+                "packed_max": sprites.SPR_MAX_BYTES, "code": code, "code_max": sprites.SLOT_CODE,
+                "saved": save}
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def level_path(name):
     p = os.path.normpath(os.path.join(LEVELS, name or ""))
     if not p.startswith(LEVELS + os.sep) or not p.endswith(".json"):
@@ -175,6 +309,16 @@ class Handler(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         q = parse_qs(u.query)
         try:
+            if u.path in ("/sprites", "/sprites.html"):
+                return self.send(200, open(os.path.join(HERE, "sprites.html"), "rb").read(),
+                                 "text/html; charset=utf-8")
+            if u.path == "/api/sprites":
+                return self.send(200, sprite_list())
+            if u.path == "/api/sprites/source":
+                data, mime = sprite_source(q.get("name", [""])[0])
+                return self.send(200, data, mime)
+            if u.path == "/api/sprites/frames":
+                return self.send(200, sprite_frames(q.get("name", [""])[0]))
             if u.path in ("/", "/index.html"):
                 return self.send(200, open(os.path.join(HERE, "index.html"), "rb").read(),
                                  "text/html; charset=utf-8")
@@ -205,6 +349,9 @@ class Handler(BaseHTTPRequestHandler):
         q = parse_qs(u.query)
         text = self.rfile.read(int(self.headers.get("Content-Length", 0))).decode()
         try:
+            if u.path in ("/api/sprites/plan", "/api/sprites/save"):
+                return self.send(200, sprite_import(json.loads(text),
+                                                    u.path.endswith("save")))
             if u.path == "/api/simulate":
                 return self.send(200, simulate(text))
             if u.path == "/api/level":
@@ -216,7 +363,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send(404, {"error": "not found"})
         except json.JSONDecodeError as e:
             self.send(400, {"error": f"JSON: {e}"})
-        except (levelc.LevelError, KeyError, ValueError) as e:
+        except (levelc.LevelError, sprites.SpriteError, KeyError, ValueError) as e:
             self.send(400, {"error": str(e)})
         except Exception as e:
             traceback.print_exc()

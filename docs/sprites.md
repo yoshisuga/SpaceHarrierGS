@@ -1,17 +1,36 @@
-# Enemy sprites: per-level sets
+# Sprites: per-level enemy and scenery sets
 
-Each level picks up to **4 enemy types**. At level start the engine loads
-their sprite files from disk and builds (compiles) them into 4 fixed
-**enemy slots**. Different levels can use different enemies with no extra
-memory; only a short load happens between levels (skipped when the next
-level uses the same set).
+Each level picks up to **4 enemy types** and up to **4 scenery types**
+(obstacles: trees, towers...). At level start the engine loads their sprite
+files from disk and builds (compiles) them into 4 fixed **enemy slots** and
+4 **scenery slots**. Different levels can use different sprites with no
+extra memory; only a short load happens between levels (skipped when the
+next level uses the same set).
+
+## Sprite tool (web)
+
+```
+python3 tools/editor/server.py      # then http://localhost:8765/sprites
+```
+
+Drop an image, pick enemy or scenery, set the width, behaviour flags and
+colours: every frame the engine will use is shown on sky and ground and in
+a game view at every depth, with the file and code size against the slot
+limits (red = won't fit). Save writes the same files as
+`tools/sprites.py import` (and keeps the image in `sprites/src/`). Picking an
+imported type reloads its source image and options for re-importing.
 
 ## In a level
 
 ```json
 "enemies": ["trident", "ship"],
-"events": [ { "dist": 5, "op": "wave", "type": "trident", ... } ]
+"scenery": ["tower", "tree", "bush"],
+"events": [ { "dist": 5, "op": "wave", "type": "trident", ... },
+            { "dist": 9, "op": "place", "type": "tower", "x": -30 } ]
 ```
+
+- `scenery`: 1-4 scenery type names, each once (default `tree`, `rock`,
+  `bush`). `place` and `ambient` types must be in it.
 
 - `enemies`: 1-4 type names from `sprites/*.json`, each once. Slot *i*
   gets the *i*-th name. Without `enemies` the engine's default set is used:
@@ -19,7 +38,7 @@ level uses the same set).
 - A wave's `type` must be one of the level's `enemies` (the compiler says
   so otherwise).
 
-## Importing a new enemy from an image
+## Importing from an image (command line)
 
 ```
 python3 tools/sprites.py import drone sprites/src/drone.png --width 64 \
@@ -50,7 +69,20 @@ every size the engine needs:
   report estimates the built code (conservatively: the drone's estimate was
   21 KB, it built to 13.9 KB) against the 32 KB slot.
 
-Then add the name to a level's `"enemies"` and run `./build.sh`.
+Scenery: `--kind scenery` (16 depth sizes so it appears at the horizon, no
+animation, default flags `solid,shoot`), e.g. the placeholder tower:
+
+```
+python3 tools/sprites.py import tower sprites/src/tower.png --kind scenery \
+        --width 40 --flags solid,shoot,tall,indestructible
+```
+
+Height: anything up to about 190 rows fits on screen; the limits are the
+16 KB file and 32 KB of built code per slot (the tower at 40 px wide is
+147 rows, 8 KB, about 24 KB of code; at 48 px it would be 176 rows and
+too much code). Narrower sprites can be taller.
+
+Then add the name to a level's `"enemies"` or `"scenery"` and run `./build.sh`.
 `sprites/src/drone*.png` is an original example; `levels/test_import.json`
 flies it in MAME.
 
@@ -72,7 +104,8 @@ flies it in MAME.
 | `depths` | number of depth sizes; farther depths use the smallest |
 | `anim_frames` | 0 or 4: frames that animate (ping-pong 0,1,2,3,3,3,2,1) at depth 0, or while a path holds it `open` |
 | `anim_speed` | animation rate: the frame clock shifted right this many times |
-| `flags` | `solid` (kills the player on contact), `shoot` (player shots hit it), `tall` (hits ignore altitude), `fly` (altitude scale floor, keeps it off the horizon) |
+| `kind` | `enemy` (default) or `scenery` |
+| `flags` | `solid` (kills the player on contact), `shoot` (player shots hit it), `tall` (hits ignore altitude), `fly` (altitude scale floor, keeps it off the horizon), `indestructible` (scenery: shots stop on it, never breaks) |
 
 `build.sh` packs every type with `tools/sprites.py build` into
 `build/SPR/*.SPR` and puts them in `/s/SPR` on the disk.
@@ -88,7 +121,7 @@ flies it in MAME.
 | 4 | 1 | depths |
 | 5 | 1 | animation frames |
 | 6 | 1 | animation speed |
-| 7 | 1 | flags (`$01` solid, `$02` shoot, `$04` tall, `$10` fly) |
+| 7 | 1 | flags (`$01` solid, `$02` shoot, `$04` tall, `$10` fly, `$20` indestructible) |
 | 8 | 2 | pixel data offset |
 | 10 | 2 | reserved |
 | 12 | 6 x n | frame table: offset into the pixel data, rows, bytes per row (words) |
@@ -103,19 +136,23 @@ not fit is left empty, and its enemies draw as harmless explosions.
 
 | | |
 |---|---|
-| Natures | slot 0-3: `$83`, `$84`, `$85`, `$8A` (ShapeInfo / ObjFlags entries 5, 6, 7, 12) |
-| Shape numbers | slot *i*: `92 + 16i` .. `+15`; dragon Face 156, Mid 172, Back 187; enemy bullets 203-247 |
-| Files | bank `$51` (`SPR_BUF`), 16 KB per slot |
-| Built code | slots 0-1 bank `$4B` (`$0000`, `$8000`), slots 2-3 bank `$52` |
-| Level file | header word at offset 12: offset of the set table (0 = default). Table: count, then per slot a GS/OS path (length word + `SPR/NAME.SPR`), zero padded to 64 bytes |
+| Natures | enemy slots 0-3: `$83`, `$84`, `$85`, `$8A` (ShapeInfo / ObjFlags entries 5, 6, 7, 12); scenery slots 0-3: `0`, `1`, `2`, `$8B` (entries 0, 1, 2, 13) |
+| Shape numbers | enemy slot *i*: `92 + 16i` .. `+15`; scenery slot *i*: `256 + 16i` .. `+15`; dragon Face 156, Mid 172, Back 187; enemy bullets 203-247 (320 in all: TABLE_ROUT, Shape_Largeur/Hauteur) |
+| Files | bank `$51` (`SPR_BUF`), 16 KB per slot; the scenery set reuses the same buffers (a file is only needed while its slot is built) |
+| Built code | enemy slots 0-1 bank `$4B` (`$0000`, `$8000`), 2-3 bank `$52`; scenery slots 0-1 bank `$53`, 2-3 bank `$54` |
+| Level file | header words at offset 12 / 14: offset of the enemy / scenery set table (0 = default). Table: count, then per slot a GS/OS path (length word + `SPR/NAME.SPR`), zero padded to 64 bytes |
 
-`LoadEnemySet` (called by `InitLevel`) copies the wanted set, compares it
+`LoadSets` (called by `InitLevel`) loads the enemy set, then the scenery
+set; for each it copies the wanted set, compares it
 with the loaded one, and if different loads each file, fills the slot's
 ShapeInfo (base, depths, animation) and ObjFlags from the file header, and
 builds the frames with `CompileOneType` (which also records each frame's
-width and height). The game claims banks `$40`-`$52`.
+width and height). The game claims banks `$40`-`$54`. Tree, rock and bush
+are ordinary scenery files now (`sprites/{tree,rock,bush}.json`, packed
+from the FTA files like ship/robot/trident).
 
 Tests: `levels/test_enemyset.json` (trident in slot 0, ship in slot 1, no
-robot). The MAME probe logs the loaded set (`eslots`: ShapeInfo, ObjFlags,
+robot), `levels/test_scenery.json` (tower, tree, bush, rock in the 4 scenery
+slots; the tower survives a shot, the others don't). The MAME probe logs the loaded set (`eslots`: ShapeInfo, ObjFlags,
 widths, heights, each slot's code end) and the screenshot checker draws
 each enemy's expected box from it.

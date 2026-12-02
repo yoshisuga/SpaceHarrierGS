@@ -1,0 +1,386 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sprite tool</title>
+<style>
+  :root { --bg:#16181d; --panel:#1f232b; --line:#323844; --fg:#d8dde6; --dim:#8a93a3;
+          --accent:#6cb6ff; --err:#ff7b72; --ok:#7ee787; --warn:#d29922; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg);
+         font:13px/1.4 ui-sans-serif, -apple-system, "Segoe UI", sans-serif; }
+  header { display:flex; gap:12px; align-items:center; padding:8px 12px;
+           border-bottom:1px solid var(--line); background:var(--panel); }
+  header h1 { font-size:14px; margin:0; font-weight:600; }
+  header a { color:var(--accent); text-decoration:none; }
+  #status { margin-left:auto; color:var(--dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:55vw; }
+  #status.err { color:var(--err); } #status.ok { color:var(--ok); }
+  main { display:grid; grid-template-columns: 230px minmax(320px, 400px) minmax(0, 1fr); gap:12px; padding:12px; }
+  @media (max-width: 1000px) { main { grid-template-columns: 1fr; } }
+  section { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:10px; min-width:0; }
+  h2 { font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--dim); margin:0 0 8px; font-weight:600; }
+  .types { display:flex; flex-direction:column; gap:4px; max-height:calc(100vh - 110px); overflow:auto; }
+  .type { display:grid; grid-template-columns:1fr auto; gap:2px 6px; padding:6px 8px; border-radius:6px; cursor:pointer;
+          border:1px solid transparent; }
+  .type:hover { border-color:var(--line); } .type.sel { border-color:var(--accent); background:#1d2a3a; }
+  .type b { font-weight:600; } .type small { color:var(--dim); grid-column:1 / -1; }
+  .badge { font-size:10px; padding:1px 6px; border-radius:9px; background:#2a303b; color:var(--dim); align-self:start; }
+  .badge.scenery { background:#1f3a26; color:#7ee787; } .badge.enemy { background:#3a1f24; color:#ffa198; }
+  label { display:flex; flex-direction:column; gap:3px; color:var(--dim); font-size:12px; }
+  .row { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:8px; }
+  .row3 { display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px; margin-bottom:8px; }
+  input[type=text], input[type=number], select { background:#11141a; color:var(--fg); border:1px solid var(--line);
+          border-radius:5px; padding:5px 7px; font:inherit; width:100%; }
+  input[type=range] { width:100%; }
+  button { background:#2a303b; color:var(--fg); border:1px solid var(--line); border-radius:5px; padding:6px 10px; font:inherit; cursor:pointer; }
+  button:hover { border-color:var(--accent); } button.primary { background:#1f4e7a; border-color:#2f6ea8; }
+  button:disabled { opacity:.5; cursor:default; }
+  .drop { border:1.5px dashed var(--line); border-radius:8px; padding:10px; text-align:center; color:var(--dim);
+          cursor:pointer; margin-bottom:8px; min-height:86px; display:flex; align-items:center; justify-content:center; gap:8px; flex-wrap:wrap; }
+  .drop.over { border-color:var(--accent); color:var(--fg); }
+  .drop img { max-height:80px; max-width:100%; image-rendering:pixelated; background:repeating-conic-gradient(#2a2f38 0 25%, #20242c 0 50%) 0 0/12px 12px; }
+  .flags { display:flex; flex-wrap:wrap; gap:4px 12px; margin-bottom:8px; }
+  .flags label { flex-direction:row; align-items:center; gap:4px; color:var(--fg); }
+  .swatches { display:flex; flex-wrap:wrap; gap:4px; margin-bottom:8px; }
+  .sw { width:24px; height:24px; border-radius:4px; border:2px solid transparent; cursor:pointer; position:relative; }
+  .sw.off { opacity:.25; } .sw span { position:absolute; inset:auto 0 -1px 0; font-size:9px; text-align:center; color:#fff; text-shadow:0 0 2px #000; }
+  .meter { height:8px; background:#11141a; border-radius:4px; overflow:hidden; border:1px solid var(--line); }
+  .meter i { display:block; height:100%; background:var(--ok); }
+  .meter.warn i { background:var(--warn); } .meter.bad i { background:var(--err); }
+  .meters { display:grid; grid-template-columns:auto 1fr auto; gap:4px 8px; align-items:center; font-size:12px; color:var(--dim); margin:8px 0; }
+  .actions { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:8px; }
+  .actions label { flex-direction:row; align-items:center; gap:4px; }
+  pre { white-space:pre-wrap; font:11px/1.45 ui-monospace, Menlo, monospace; color:var(--dim); margin:6px 0 0; }
+  .sheet { overflow:auto; background:#11141a; border:1px solid var(--line); border-radius:6px; padding:6px; }
+  canvas { image-rendering:pixelated; display:block; }
+  .tabs { display:flex; gap:6px; margin-bottom:8px; align-items:center; }
+  .tabs .sp { margin-left:auto; display:flex; gap:6px; align-items:center; color:var(--dim); }
+  .hint { color:var(--dim); font-size:12px; margin:0 0 8px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Sprite tool</h1>
+  <a href="/">Level editor →</a>
+  <span id="status"></span>
+</header>
+<main>
+  <section>
+    <h2>Sprite types</h2>
+    <button id="new" style="width:100%;margin-bottom:8px">+ New from image</button>
+    <div class="types" id="types"></div>
+  </section>
+
+  <section id="form">
+    <h2 id="formTitle">New sprite type</h2>
+    <div class="drop" id="drop">Drop an image here, or click to choose<br>(PNG with transparency, or a solid background)</div>
+    <input type="file" id="file" accept="image/*" hidden>
+    <div class="row">
+      <label>Name <input type="text" id="name" placeholder="e.g. column" autocomplete="off"></label>
+      <label>Kind <select id="kind"><option value="enemy">enemy (flies paths)</option><option value="scenery">scenery (obstacle)</option></select></label>
+    </div>
+    <div class="row3">
+      <label>Width at depth 0 <input type="number" id="width" min="4" max="160" step="2" value="64"></label>
+      <label>Height (rows) <input type="number" id="height" min="2" max="190" placeholder="auto"></label>
+      <label>Depth sizes <input type="number" id="depths" min="1" max="16" placeholder="auto"></label>
+    </div>
+    <input type="range" id="widthR" min="4" max="160" step="2" value="64">
+    <h2 style="margin-top:8px">Behaviour</h2>
+    <div class="flags" id="flags"></div>
+    <div id="animBox">
+      <h2>Animation (enemies: shown at depth 0 or while a path holds it open)</h2>
+      <div class="drop" id="animDrop" style="min-height:50px">Drop up to 3 more images for the animation (optional)</div>
+      <input type="file" id="animFile" accept="image/*" multiple hidden>
+      <div class="row">
+        <label>Speed (frame clock shift) <input type="number" id="animSpeed" min="0" max="5" value="2"></label>
+        <label>&nbsp;<button id="animClear" type="button">Clear animation</button></label>
+      </div>
+    </div>
+    <h2>Colours <span style="text-transform:none;letter-spacing:0">(click to exclude)</span></h2>
+    <div class="swatches" id="swatches"></div>
+    <div class="row">
+      <label>Background key <input type="text" id="key" placeholder="auto (alpha or top-left)"></label>
+      <label>Disk file <input type="text" id="sprfile" placeholder="auto (NAME.SPR)"></label>
+    </div>
+    <div class="meters">
+      <span>file</span><div class="meter" id="mPacked"><i></i></div><span id="tPacked">–</span>
+      <span>code</span><div class="meter" id="mCode"><i></i></div><span id="tCode">–</span>
+    </div>
+    <div class="actions">
+      <button id="save" class="primary" disabled>Save sprite type</button>
+      <label><input type="checkbox" id="force"> replace existing</label>
+    </div>
+    <pre id="report"></pre>
+  </section>
+
+  <section>
+    <div class="tabs">
+      <h2 style="margin:0" id="viewTitle">Preview</h2>
+      <span class="sp">
+        <label style="flex-direction:row;gap:4px;align-items:center">zoom
+          <select id="zoom"><option>1</option><option selected>2</option><option>3</option><option>4</option></select></label>
+      </span>
+    </div>
+    <p class="hint">Every frame the engine will use, at game size (×zoom, IIgs pixel aspect), on sky and ground. Below: in the game view at every depth.</p>
+    <div class="sheet"><canvas id="sheet" width="10" height="10"></canvas></div>
+    <h2 style="margin-top:12px">In game</h2>
+    <div class="sheet"><canvas id="game" width="256" height="200" style="width:100%;max-width:768px;aspect-ratio:256/240"></canvas></div>
+  </section>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+let PAL = {}, SHARED = {}, DECAL = [], types = [];
+let image = null, anim = [], excluded = new Set(), current = null, frames = null, frameImgs = [];
+let planTimer = null, planSeq = 0;
+const FLAG_NAMES = ["solid", "shoot", "tall", "fly", "indestructible"];
+const FLAG_HELP = { solid:"kills the player on contact", shoot:"player shots hit it", tall:"shots hit at any height",
+                    fly:"keeps its altitude scale far away", indestructible:"shots stop on it, never breaks" };
+const DEFAULT_FLAGS = { enemy:["solid","shoot","fly"], scenery:["solid","shoot"] };
+const SKY = "#c8a8f0", GROUND = "#a4d8a4", HORIZON = 139;
+
+function status(m, cls) { $("status").textContent = m; $("status").className = cls || ""; }
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} : { method:"POST", body:JSON.stringify(body) });
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+
+// ---------------------------------------------------------------- types list
+async function loadTypes(select) {
+  const r = await api("/api/sprites");
+  PAL = r.palette; SHARED = r.shared; DECAL = r.decalage; types = r.types;
+  const box = $("types"); box.innerHTML = "";
+  for (const t of types) {
+    const d = document.createElement("div");
+    d.className = "type" + (t.name === select ? " sel" : "");
+    d.innerHTML = `<b>${t.name}</b><span class="badge ${t.kind}">${t.kind}</span>` +
+      `<small>${t.size[0]}×${t.size[1]} · ${t.depths} depths${t.anim ? " · anim" : ""} · ${t.flags.join(", ") || "no flags"}${t.imported ? "" : " · FTA art (sizes only)"}</small>`;
+    d.onclick = () => openType(t.name);
+    box.appendChild(d);
+  }
+  buildSwatches(); buildFlags();
+}
+
+async function openType(name) {
+  const t = types.find(x => x.name === name);
+  document.querySelectorAll(".type").forEach(e => e.classList.toggle("sel", e.querySelector("b").textContent === name));
+  const r = await api("/api/sprites/frames?name=" + encodeURIComponent(name));
+  current = name;
+  $("viewTitle").textContent = name;
+  frames = r.frames; await loadFrameImgs(); drawAll(r.type.anim_frames, r.type.flags.includes("fly"), r.type.kind || "enemy");
+  // fill the form so it can be re-imported (imported types only)
+  $("formTitle").textContent = t.imported ? `Re-import ${name}` : `${name} (FTA art: not re-importable here)`;
+  $("name").value = name; $("kind").value = t.kind; $("depths").value = t.depths;
+  $("width").value = $("widthR").value = t.size[0]; $("height").value = "";
+  $("animSpeed").value = t.anim_speed || 2;
+  setFlags(t.flags); $("force").checked = true;
+  image = null; anim = []; showDrops();
+  status(`${name}: ${t.frames} frames, ${t.file}`);
+  if (t.imported && t.source) {
+    try {
+      const b = await (await fetch("/api/sprites/source?name=" + encodeURIComponent(name))).blob();
+      image = await blobToDataURL(b); showDrops();
+      status(`${name}: loaded its source image — change options to re-import`);
+    } catch (e) { /* no source: frames only */ }
+  }
+  $("save").disabled = true;
+}
+
+// ---------------------------------------------------------------- form
+function buildFlags() {
+  const box = $("flags"); if (box.children.length) return;
+  for (const f of FLAG_NAMES) {
+    const l = document.createElement("label");
+    l.title = FLAG_HELP[f];
+    l.innerHTML = `<input type="checkbox" value="${f}"> ${f}`;
+    l.querySelector("input").onchange = schedulePlan;
+    box.appendChild(l);
+  }
+  setFlags(DEFAULT_FLAGS.enemy);
+}
+function setFlags(list) { for (const i of $("flags").querySelectorAll("input")) i.checked = list.includes(i.value); }
+function getFlags() { return [...$("flags").querySelectorAll("input")].filter(i => i.checked).map(i => i.value); }
+
+function buildSwatches() {
+  const box = $("swatches"); box.innerHTML = "";
+  for (const [k, c] of Object.entries(PAL)) {
+    const s = document.createElement("div");
+    s.className = "sw" + (excluded.has(k) ? " off" : ""); s.style.background = c;
+    s.title = `colour ${k} ${c}` + (SHARED[k] ? ` — also ${SHARED[k]}` : "");
+    s.innerHTML = `<span>${k}</span>`;
+    s.onclick = () => { excluded.has(k) ? excluded.delete(k) : excluded.add(k); s.classList.toggle("off"); schedulePlan(); };
+    box.appendChild(s);
+  }
+}
+
+function blobToDataURL(b) {
+  return new Promise((ok, err) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = err; r.readAsDataURL(b); });
+}
+function showDrops() {
+  $("drop").innerHTML = image ? `<img src="${image}" alt="source">` :
+    "Drop an image here, or click to choose<br>(PNG with transparency, or a solid background)";
+  $("animDrop").innerHTML = anim.length ? anim.map(a => `<img src="${a}" alt="anim">`).join("") :
+    "Drop up to 3 more images for the animation (optional)";
+  $("animBox").style.display = $("kind").value === "scenery" ? "none" : "";
+}
+function wireDrop(zone, input, onFiles) {
+  zone.onclick = () => input.click();
+  input.onchange = () => { onFiles([...input.files]); input.value = ""; };
+  zone.ondragover = e => { e.preventDefault(); zone.classList.add("over"); };
+  zone.ondragleave = () => zone.classList.remove("over");
+  zone.ondrop = e => { e.preventDefault(); zone.classList.remove("over"); onFiles([...e.dataTransfer.files]); };
+}
+wireDrop($("drop"), $("file"), async fs => {
+  if (!fs.length) return;
+  image = await blobToDataURL(fs[0]);
+  if (!$("name").value) $("name").value = fs[0].name.replace(/\.[^.]+$/, "").toLowerCase().replace(/[^a-z0-9_]/g, "_").replace(/^[^a-z]+/, "");
+  showDrops(); schedulePlan();
+});
+wireDrop($("animDrop"), $("animFile"), async fs => {
+  for (const f of fs.slice(0, 3 - anim.length)) anim.push(await blobToDataURL(f));
+  showDrops(); schedulePlan();
+});
+$("animClear").onclick = () => { anim = []; showDrops(); schedulePlan(); };
+$("new").onclick = () => {
+  current = null; image = null; anim = [];
+  $("formTitle").textContent = "New sprite type"; $("viewTitle").textContent = "Preview";
+  $("name").value = ""; $("height").value = ""; $("depths").value = ""; $("force").checked = false;
+  setFlags(DEFAULT_FLAGS[$("kind").value]);
+  document.querySelectorAll(".type").forEach(e => e.classList.remove("sel"));
+  frames = null; drawAll(0, false, $("kind").value); showDrops(); $("save").disabled = true;
+  $("report").textContent = ""; status("choose an image");
+};
+$("kind").onchange = () => { setFlags(DEFAULT_FLAGS[$("kind").value]); if ($("kind").value === "scenery") anim = []; showDrops(); schedulePlan(); };
+$("widthR").oninput = () => { $("width").value = $("widthR").value; schedulePlan(); };
+$("width").oninput = () => { $("widthR").value = $("width").value; schedulePlan(); };
+for (const id of ["height", "depths", "animSpeed", "key", "sprfile", "name"]) $(id).oninput = schedulePlan;
+$("zoom").onchange = () => drawAll(lastAnim, lastFly, lastKind);
+
+function request() {
+  return { name: $("name").value.trim(), kind: $("kind").value, image, anim,
+           width: +$("width").value, height: $("height").value ? +$("height").value : null,
+           depths: $("depths").value ? +$("depths").value : null, flags: getFlags(),
+           anim_speed: +$("animSpeed").value, key: $("key").value.trim() || null,
+           colours: excluded.size ? Object.keys(PAL).filter(k => !excluded.has(k)) : null,
+           file: $("sprfile").value.trim() || null, force: $("force").checked };
+}
+
+function schedulePlan() { clearTimeout(planTimer); planTimer = setTimeout(plan, 250); }
+async function plan() {
+  if (!image) return;
+  const seq = ++planSeq;
+  status("making frames…");
+  try {
+    const r = await api("/api/sprites/plan", request());
+    if (seq !== planSeq) return;
+    showResult(r);
+    status(`preview: ${r.frames.length} frames — not saved yet`, "ok");
+    $("save").disabled = !$("name").value.trim();
+  } catch (e) { if (seq === planSeq) { status(e.message, "err"); $("save").disabled = true; } }
+}
+
+$("save").onclick = async () => {
+  try {
+    const r = await api("/api/sprites/save", request());
+    showResult(r);
+    status(`saved sprites/${r.type.name}.json and its frames — add "${r.type.name}" to a level's "${r.type.kind === "scenery" ? "scenery" : "enemies"}", then ./build.sh`, "ok");
+    await loadTypes(r.type.name);
+    current = r.type.name; $("force").checked = true;
+  } catch (e) { status("not saved: " + e.message, "err"); }
+};
+
+function meter(id, tid, v, max) {
+  const m = $(id), p = v / max;
+  m.querySelector("i").style.width = Math.min(100, p * 100) + "%";
+  m.className = "meter" + (p > 1 ? " bad" : p > .85 ? " warn" : "");
+  $(tid).textContent = `${(v / 1024).toFixed(1)} / ${max / 1024} KB`;
+}
+
+async function showResult(r) {
+  frames = r.frames; await loadFrameImgs();
+  meter("mPacked", "tPacked", r.packed, r.packed_max);
+  meter("mCode", "tCode", r.code, r.code_max);
+  $("report").textContent = r.report.join("\n") + "\n(code size is an estimate: the real one is usually smaller)";
+  drawAll(r.type.anim_frames, r.type.flags.includes("fly"), r.type.kind);
+}
+
+function loadFrameImgs() {
+  frameImgs = frames.map(f => { if (!f.png) return null; const i = new Image(); i.src = f.png; return i; });
+  return Promise.all(frameImgs.map(i => i && new Promise(ok => { if (i.complete) ok(); else i.onload = i.onerror = ok; })));
+}
+
+// ---------------------------------------------------------------- drawing
+let lastAnim = 0, lastFly = false, lastKind = "enemy";
+const ASPECT = 1.2;
+function drawAll(nAnim, fly, kind) {
+  lastAnim = nAnim; lastFly = fly; lastKind = kind;
+  drawSheet(nAnim); drawGame(nAnim, fly, kind);
+}
+
+function drawFrame(g, i, x, y) {
+  const f = frames[i], img = frameImgs[i];
+  if (img) g.drawImage(img, x, y);
+  else { g.strokeStyle = "#ff9f43"; g.strokeRect(x + .5, y + .5, f.w - 1, f.h - 1); }
+}
+
+function drawSheet(nAnim) {
+  const cv = $("sheet"), g = cv.getContext("2d");
+  if (!frames) { cv.width = cv.height = 10; return; }
+  const z = +$("zoom").value, pad = 4, label = 12;
+  const W = frames.reduce((s, f) => s + f.w + pad, pad), H = Math.max(...frames.map(f => f.h));
+  // draw at game size into an offscreen canvas, then scale (x zoom, y zoom*aspect)
+  const off = document.createElement("canvas"); off.width = W; off.height = 2 * H + 3 * pad + label;
+  const o = off.getContext("2d"); o.imageSmoothingEnabled = false;
+  o.fillStyle = "#11141a"; o.fillRect(0, 0, off.width, off.height);
+  let x = pad;
+  frames.forEach((f, i) => {
+    for (const [band, bg] of [[0, SKY], [1, GROUND]]) {
+      const y0 = pad + band * (H + pad);
+      o.fillStyle = bg; o.fillRect(x, y0, f.w, H);
+      drawFrame(o, i, x, y0 + H - f.h);
+    }
+    x += f.w + pad;
+  });
+  cv.width = off.width * z; cv.height = Math.round(off.height * z * ASPECT);
+  g.imageSmoothingEnabled = false;
+  g.drawImage(off, 0, 0, cv.width, cv.height);
+  g.fillStyle = "#8a93a3"; g.font = "11px ui-monospace, monospace";
+  x = pad;
+  frames.forEach((f, i) => {
+    const lab = i < nAnim ? `a${i}` : `d${i - nAnim}`;
+    g.fillText(lab, x * z, cv.height - 3);
+    x += f.w + pad;
+  });
+}
+
+function drawGame(nAnim, fly, kind) {
+  const cv = $("game"), g = cv.getContext("2d");
+  g.imageSmoothingEnabled = false;
+  g.fillStyle = "#3b5f8c"; g.fillRect(0, 0, 256, HORIZON + 1);
+  let prev = HORIZON + 1;
+  for (let d = 15; d >= -1; d--) {
+    const row = d < 0 ? 200 : HORIZON + DECAL[d];
+    g.fillStyle = (d & 1) ? "#3e5f35" : "#4a6e40"; g.fillRect(0, prev, 256, row - prev); prev = row;
+  }
+  if (!frames) return;
+  const depths = frames.length - nAnim;
+  // one object per depth, far to near, alternating left/right like a road
+  for (let d = 15; d >= 0; d--) {
+    const fi = nAnim + Math.min(d, depths - 1), f = frames[fi];
+    const d4 = 4 * DECAL[d], x = (d & 1 ? -1 : 1) * 28;
+    const proj = (Math.min(Math.abs(x), 255) * d4) >> 6;
+    const col = (x < 0 ? -proj : proj) + 64 - (f.w >> 2);
+    const alt = kind === "scenery" ? 0 : 60;
+    const altoff = alt ? (alt * (fly ? Math.max(d4, 48) : d4)) >> 7 : 0;
+    const row = HORIZON + (d4 >> 2) - f.h - altoff;
+    drawFrame(g, fi, col * 2, row);
+  }
+}
+
+loadTypes().then(() => { showDrops(); status("pick a type, or + New from image"); })
+           .catch(e => status(e.message, "err"));
+</script>
+</body>
+</html>

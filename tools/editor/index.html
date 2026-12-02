@@ -45,6 +45,7 @@
 <body>
 <header>
   <h1>Level preview</h1>
+  <a href="/sprites" style="color:var(--accent);text-decoration:none">Sprites →</a>
   <select id="levels"></select>
   <button id="load">Load</button>
   <button id="run" class="primary" title="Compile and simulate (Ctrl/Cmd+Enter)">Preview</button>
@@ -82,9 +83,10 @@ let sim = null, frame = 0, playing = false, timer = null, current = null;
 const images = {};
 
 // Kind colours for boxes (objects without imported art)
-const KIND = { tree:"#3fb950", rock:"#a5a5a5", bush:"#56d364", dragon_head:"#ff7b72",
+const KIND = { dragon_head:"#ff7b72",
                dragon_mid:"#f0883e", dragon_back:"#d29922" };
 const SLOTCOL = ["#ff5f56", "#ffd33d", "#e86bff", "#ff9f43"];
+const SCENCOL = ["#3fb950", "#a5a5a5", "#56d364", "#c9a26b"];
 const HORIZON = 139, DECAL = [56,44,34,28,22,18,15,12,10,8,6,5,4,3,2,1];
 
 function status(msg, cls) { const s = $("status"); s.textContent = msg; s.className = cls || ""; }
@@ -186,7 +188,8 @@ function drawObj(o, f, label) {
   if (s.art && img && img.complete && img.naturalWidth) {
     g.drawImage(img, ax, 0, w, h, px, py, w, h);
   } else {
-    const c = KIND[s.key] || SLOTCOL[[0x83,0x84,0x85,0x8A].indexOf(nat)] || "#fff";
+    const c = KIND[s.key] || (s.kind === "scenery" ? SCENCOL[[0,1,2,0x8B].indexOf(nat)]
+              : SLOTCOL[[0x83,0x84,0x85,0x8A].indexOf(nat)]) || "#fff";
     g.fillStyle = c + "55"; g.fillRect(px, py, w, h);
     g.strokeStyle = c; g.lineWidth = 1; g.strokeRect(px + .5, py + .5, w - 1, h - 1);
   }
