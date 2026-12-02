@@ -1,0 +1,91 @@
+{
+ "name": "ship",
+ "file": "SHIP.SPR",
+ "source_shp": "PIC2/SHIP.SHP",
+ "depths": 15,
+ "anim_frames": 0,
+ "anim_speed": 0,
+ "flags": [
+  "solid",
+  "shoot",
+  "fly"
+ ],
+ "note": "FTA demo ship: 15 depth sizes",
+ "frames": [
+  {
+   "offset": 0,
+   "rows": 35,
+   "bytes": 46
+  },
+  {
+   "offset": 1614,
+   "rows": 22,
+   "bytes": 30
+  },
+  {
+   "offset": 2278,
+   "rows": 16,
+   "bytes": 24
+  },
+  {
+   "offset": 2666,
+   "rows": 13,
+   "bytes": 18
+  },
+  {
+   "offset": 2904,
+   "rows": 10,
+   "bytes": 16
+  },
+  {
+   "offset": 3068,
+   "rows": 9,
+   "bytes": 14
+  },
+  {
+   "offset": 3198,
+   "rows": 7,
+   "bytes": 12
+  },
+  {
+   "offset": 3286,
+   "rows": 6,
+   "bytes": 10
+  },
+  {
+   "offset": 3350,
+   "rows": 6,
+   "bytes": 8
+  },
+  {
+   "offset": 3402,
+   "rows": 5,
+   "bytes": 8
+  },
+  {
+   "offset": 3446,
+   "rows": 4,
+   "bytes": 8
+  },
+  {
+   "offset": 3482,
+   "rows": 4,
+   "bytes": 8
+  },
+  {
+   "offset": 3518,
+   "rows": 4,
+   "bytes": 6
+  },
+  {
+   "offset": 3546,
+   "rows": 3,
+   "bytes": 6
+  },
+  {
+   "offset": 3568,
+   "rows": 3,
+   "bytes": 6
+  }
+ ]
+}

@@ -45,8 +45,6 @@ add "$SRC/PIC/PIERRE.SHP"   /s/PIC/PIERRE.SHP   /s/PIC
 add "$SRC/PIC/NUM.SHP"      /s/PIC/NUM.SHP      /s/PIC
 add "$SRC/PIC/OMBRE.SHP"    /s/PIC/OMBRE.SHP    /s/PIC
 add "$SRC/PIC/BUISSON.SHP"  /s/PIC/BUISSON.SHP  /s/PIC
-add "$SRC/PIC/ROBOT.SHP"   /s/PIC/ROBOT.SHP    /s/PIC
-add "$SRC/PIC/TIRANIM.SHP" /s/PIC/TIRANIM.SHP /s/PIC
 
 # Enemy bullets: the player shot (TIR.SHP) spun and scaled at build time
 # by tools/make_ebullet.py; the output stays in build/ (not in the repo)
@@ -55,15 +53,27 @@ python3 tools/make_ebullet.py --src "$SRC/PIC/TIR.SHP" --out "build/EBULLET.SHP"
 add "$(pwd)/build/EBULLET.SHP" /s/PIC/EBULLET.SHP /s/PIC
 
 # Shapes — PIC2
-add "$SRC/PIC2/SHIP.SHP"    /s/PIC2/SHIP.SHP    /s/PIC2
-add "$SRC/PIC2/TRIDENT.SHP" /s/PIC2/TRIDENT.SHP /s/PIC2
 add "$SRC/PIC2/DIVERS.SHP"  /s/PIC2/DIVERS.SHP  /s/PIC2
 
 # Shapes — DRAGON
 add "$SRC/DRAGON/FACE.SHP"  /s/DRAGON/FACE.SHP  /s/DRAGON
-add "$SRC/DRAGON/DER.SHP"   /s/DRAGON/DER.SHP   /s/DRAGON
 add "$SRC/DRAGON/MID.SHP"   /s/DRAGON/MID.SHP   /s/DRAGON
 add "$SRC/DRAGON/BACK.SHP"  /s/DRAGON/BACK.SHP  /s/DRAGON
+
+# Enemy sprites: sprites/*.json packed into .SPR files (docs/sprites.md),
+# loaded per level into the 4 enemy slots. Old per-type files are removed.
+echo "==> Packing enemy sprites..."
+rm -rf build/SPR && python3 tools/sprites.py build --src "$SRC" --out build/SPR
+$CADIUS CREATEFOLDER "$DISK" /s/SPR 2>/dev/null || true
+for f in build/SPR/*.SPR; do
+    n=$(basename "$f")
+    cp "$f" "build/SPR/$n#060000"
+    $CADIUS DELETEFILE "$DISK" "/s/SPR/$n" 2>/dev/null || true
+    $CADIUS ADDFILE    "$DISK" /s/SPR "$(pwd)/build/SPR/$n#060000"
+done
+for old in PIC2/SHIP.SHP PIC2/TRIDENT.SHP PIC/ROBOT.SHP PIC/TIRANIM.SHP DRAGON/DER.SHP; do
+    $CADIUS DELETEFILE "$DISK" "/s/$old" 2>/dev/null || true
+done
 
 # Levels — compile JSON sources (docs/level-format.md) and add to /s/LEVELS.
 # The #060000 suffix tells cadius the ProDOS type (BIN $06).

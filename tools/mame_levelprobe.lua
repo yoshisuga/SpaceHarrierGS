@@ -253,6 +253,24 @@ sub = emu.add_machine_frame_notifier(function()
     print(string.format("PROBE raw step %d: %s", k, table.concat(r, " ")))
   end
 
+  -- Once the level runs: the enemy sprite set it loaded (ShapeInfo and
+  -- ObjFlags for every type, shape widths and heights, each enemy slot's
+  -- compiled code end) for the checkers
+  if not eslotsLogged and k >= 1 then
+    eslotsLogged = true
+    local si, of, lg, ht, en = {}, {}, {}, {}, {}
+    for i = 0, 12 * 3 + 2 do si[#si + 1] = sp:read_u16(base + syms.ShapeInfo + i * 2) end
+    for i = 0, 12 do of[#of + 1] = sp:read_u16(base + syms.ObjFlags + i * 2) end
+    for i = 0, 255 do
+      lg[#lg + 1] = sp:read_u8(base + syms.Shape_Largeur + i)
+      ht[#ht + 1] = sp:read_u8(base + syms.Shape_Hauteur + i)
+    end
+    for i = 0, 3 do en[#en + 1] = sp:read_u16(base + syms.EslotEnd + i * 2) end
+    log:write('{"type":"eslots","shapeinfo":[' .. table.concat(si, ",") .. '],"objflags":['
+      .. table.concat(of, ",") .. '],"largeur":[' .. table.concat(lg, ",") .. '],"hauteur":['
+      .. table.concat(ht, ",") .. '],"code_end":[' .. table.concat(en, ",") .. ']}\n')
+  end
+
   -- Scripted Harrier position: hold the latest entry whose step has been
   -- reached, every frame (the game's mouse reads would otherwise move it)
   local cur

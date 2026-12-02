@@ -28,12 +28,15 @@ SRC = os.path.join(os.path.dirname(__file__), "..", "App.Main.s")
 # nature -> (name, ShapeInfo base shape, depth count, frame table label)
 SCENERY = {0: ("tree", 24, 16, "Tbl_Tree"),
            1: ("rock", 62, 8, "Tbl_Pierre"),
-           2: ("bush", 78, 14, "Tbl_Buisson"),
-           0x83: ("ship", 92, 15, "Tbl_Ship"),
-           0x84: ("robot", 131, 15, "Tbl_Robot"),
-           0x85: ("trident", 122, 9, "Tbl_Trident")}
-FLY = {0x83, 0x84, 0x85}   # OF_FLY: altitude scale floor of 12
-TRIDENT = 0x85          # frames 0-3 animate at depth 0; depth d>0 uses frame 4+min(d,4)
+           2: ("bush", 78, 14, "Tbl_Buisson")}
+# Enemy slot natures -> ShapeInfo index. Their sprites come from the set
+# the level loaded (sprites/*.json): base, depths, animation frames and
+# flags are read from the engine's tables (the probe's "eslots" record),
+# widths and heights from Shape_Largeur / Shape_Hauteur.
+ESLOT_NATURES = {0x83: 5, 0x84: 6, 0x85: 7, 0x8A: 12}
+OF_FLY = 0x10
+SLOTS = {}              # nature -> dict(base, depths, anim, flags), set in main
+SIZES = {}              # "largeur"/"hauteur": per shape number
 # Objects drawn but not checked: their boxes are only excluded from other
 # objects' measurements (bullets and explosions next to ships, trees...)
 AUX = {0x81: ("shot", 51, 11, "Tbl_Tir"),
@@ -70,25 +73,38 @@ def scale4(obj, decal):
     return 4 * decal[d]
 
 
+def animated(o):
+    """An enemy drawn with its animation frames (depth 0, or open)."""
+    s = SLOTS.get(o["nature"])
+    return bool(s and s["anim"] and (o["depth"] == 0 or o.get("open")))
+
+
+def checked(n):
+    return n in SCENERY or n in SLOTS
+
+
 def expected_box(obj, shot, decal, frames, hauteur):
     """Mirror of Print_Shape. Returns dict or None if the engine skips it."""
-    name, base, ndepth, label = SCENERY[obj["nature"]]
     depth = obj["depth"]
-    if obj["nature"] == TRIDENT:
-        dclamp = 4 + min(depth, 4)       # depth 0 is animated: handled as AUX
+    if obj["nature"] in SLOTS:
+        s = SLOTS[obj["nature"]]
+        name, fly = s["name"], s["flags"] & OF_FLY
+        shape = s["base"] + s["anim"] + min(depth, s["depths"] - 1)
+        nlgn, ncol = SIZES["hauteur"][shape], SIZES["largeur"][shape]
     else:
-        dclamp = min(depth, ndepth - 1)
-    shape = base + dclamp
+        name, base, ndepth, label = SCENERY[obj["nature"]]
+        fly = False
+        shape = base + min(depth, ndepth - 1)
+        _, nlgn, ncol = frames[label][min(depth, ndepth - 1)]
     d4 = scale4(obj, decal)
     delta = s16((obj["hori"] - shot["cx"]) & 0xFFFF)
     proj = min(abs(delta), 255) * d4 >> 6
-    _, nlgn, ncol = frames[label][dclamp]
     # x is the object's centre: left edge = projected point - width/2
     col = (-proj if delta < 0 else proj) + 0x40 - (ncol >> 1)
     if not (col >= -32 and col < 0x80):
         return None
     alt = obj["alt"] & 0xFF
-    ascale = max(d4, 48) if obj["nature"] in FLY else d4
+    ascale = max(d4, 48) if fly else d4
     altoff = (alt * ascale) >> 7 if alt else 0
     row = (shot["ligne"] + (d4 >> 2) - hauteur[shape] - altoff) & 0xFF
     if row >= 200:
@@ -99,17 +115,19 @@ def expected_box(obj, shot, decal, frames, hauteur):
 
 def aux_box(obj, shot, decal, frames, hauteur):
     """Approximate screen box of a bullet/explosion (exclusion only)."""
-    name, base, n, label = AUX.get(obj["nature"]) or SCENERY[obj["nature"]]
     depth = obj["depth"]
-    if obj["nature"] == TRIDENT:         # animated at depth 0: largest frame
-        idx = 0
-    elif obj["nature"] == 0x86:            # enemy bullet: rotation frames at depth 0
-        d = min(depth, 14)
-        idx = d * 6 if d < 6 else 36 + (d - 6)       # spin frames share one box size
+    if obj["nature"] in SLOTS:           # animated enemy: its largest frame
+        shape = SLOTS[obj["nature"]]["base"]
+        nlgn, ncol = SIZES["hauteur"][shape], SIZES["largeur"][shape]
     else:
-        idx = min(depth, n - 1)
-    shape = base + idx
-    _, nlgn, ncol = frames[label][idx]
+        name, base, n, label = AUX.get(obj["nature"]) or SCENERY[obj["nature"]]
+        if obj["nature"] == 0x86:            # enemy bullet: rotation frames at depth 0
+            d = min(depth, 14)
+            idx = d * 6 if d < 6 else 36 + (d - 6)       # spin frames share one box size
+        else:
+            idx = min(depth, n - 1)
+        shape = base + idx
+        _, nlgn, ncol = frames[label][idx]
     d4 = scale4(obj, decal)
     delta = s16((obj["hori"] - shot["cx"]) & 0xFFFF)
     proj = min(abs(delta), 255) * d4 >> 6
@@ -209,8 +227,17 @@ def main():
             os.remove(os.path.join(outdir, old))
     decal, frames = load_source_tables()
     lines = [json.loads(l) for l in open(log) if l.strip()]
-    meta = next(l for l in lines if l["type"] == "meta")
-    hauteur = meta["shape_hauteur"]
+    es = next((l for l in lines if l["type"] == "eslots"), None)
+    if es is None:
+        sys.exit("no eslots record in the probe log (level never started?)")
+    hauteur = es["hauteur"]
+    SIZES.update(largeur=es["largeur"], hauteur=es["hauteur"])
+    si = es["shapeinfo"]
+    for nat, idx in ESLOT_NATURES.items():
+        base, md, speed = si[idx * 3:idx * 3 + 3]
+        if base != 40:                   # 40 = explosion fallback: slot empty
+            SLOTS[nat] = {"name": f"es{list(ESLOT_NATURES).index(nat)}", "base": base, "depths": md & 0xFF,
+                          "anim": md >> 8, "flags": es["objflags"][idx]}
     shots = [l for l in lines if l["type"] == "shot"]
     report, failures, thumbs = [], 0, []
     images = {s["index"]: Image.open(os.path.join(snapdir, f"{s['index']:04d}.png")).convert("RGB")
@@ -221,7 +248,7 @@ def main():
     statics = {}
     for key in {(s["cx"], s["ligne"]) for s in shots}:
         group = [s for s in shots if (s["cx"], s["ligne"]) == key]
-        clean = [s for s in group if not any(o["nature"] in SCENERY and o["depth"] < 16 for o in s["objs"])]
+        clean = [s for s in group if not any(checked(o["nature"]) and o["depth"] < 16 for o in s["objs"])]
         if clean:
             im = images[clean[0]["index"]]
             px = im.load()
@@ -235,7 +262,7 @@ def main():
             # same camera x, shifted vertically (mountains are drawn relative
             # to the horizon, Ligne_Damier); else the per-pixel majority.
             ref = next((s for s in shots if s["cx"] == key[0] and
-                        not any(o["nature"] in SCENERY and o["depth"] < 16 for o in s["objs"])), None)
+                        not any(checked(o["nature"]) and o["depth"] < 16 for o in s["objs"])), None)
             if ref:
                 dy = key[1] - ref["ligne"]
                 px = images[ref["index"]].load()
@@ -254,14 +281,13 @@ def main():
         img = images[shot["index"]]
         static = statics[(shot["cx"], shot["ligne"])]
         harrier = to_snap(shot["hcol"], shot["hrow"], 16, 48)
-        objs = [o for o in shot["objs"] if o["nature"] in SCENERY and o["depth"] < 16
-                and not (o["nature"] == TRIDENT and (o["depth"] == 0 or o.get("open")))]
+        objs = [o for o in shot["objs"] if checked(o["nature"]) and o["depth"] < 16
+                and not animated(o)]
         exp = [(o, expected_box(o, shot, decal, frames, hauteur)) for o in objs]
         placed = [(o, e, to_snap(e["col"], e["row"], e["w"], e["h"])) for o, e in exp if e]
         boxes = [b for _, _, b in placed]
         auxb = [b for b in (aux_box(o, shot, decal, frames, hauteur) for o in shot["objs"]
-                            if (o["nature"] in AUX or (o["nature"] == TRIDENT
-                                                       and (o["depth"] == 0 or o.get("open"))))
+                            if (o["nature"] in AUX or animated(o))
                             and o["depth"] < 16) if b]
         bg = background(img, boxes + [harrier] + auxb)
         report.append(f"step {shot['step']} (snapshot {shot['index']:04d}): "
@@ -271,7 +297,7 @@ def main():
         # (its leftmost pixel moves with the run animation, so require
         # containment plus a matching top row). Skipped when scenery overlaps.
         hwin = [harrier[0] - 16, harrier[1] - 8, harrier[2] + 16, harrier[3]]
-        unmodelled = [o for o in shot["objs"] if o["nature"] not in SCENERY and o["depth"] < 16]
+        unmodelled = [o for o in shot["objs"] if not checked(o["nature"]) and o["depth"] < 16]
         if any(overlap(b, hwin) for b in boxes):
             report.append("  harrier  (scenery overlaps it: not checked)")
         elif unmodelled:
@@ -289,7 +315,8 @@ def main():
         draw_img = img.copy()
         d = ImageDraw.Draw(draw_img)
         for o, e in exp:
-            tag = f"  slot {o['slot']} {SCENERY[o['nature']][0]:4s} x={s16((o['hori'] - shot['cx']) & 0xFFFF):+4d} " \
+            nm = SLOTS[o['nature']]['name'] if o['nature'] in SLOTS else SCENERY[o['nature']][0]
+            tag = f"  slot {o['slot']} {nm:4s} x={s16((o['hori'] - shot['cx']) & 0xFFFF):+4d} " \
                   f"depth={o['depth']:2d} z={o['z']:3d} alt={o['alt']:3d}"
             if not e:
                 report.append(tag + "  -> engine skips (off screen)")

@@ -1,0 +1,91 @@
+{
+ "name": "robot",
+ "file": "ROBOT.SPR",
+ "source_shp": "PIC/ROBOT.SHP",
+ "depths": 15,
+ "anim_frames": 0,
+ "anim_speed": 0,
+ "flags": [
+  "solid",
+  "shoot",
+  "fly"
+ ],
+ "note": "walking robot: 15 depth sizes",
+ "frames": [
+  {
+   "offset": 0,
+   "rows": 96,
+   "bytes": 30
+  },
+  {
+   "offset": 2880,
+   "rows": 72,
+   "bytes": 24
+  },
+  {
+   "offset": 4608,
+   "rows": 56,
+   "bytes": 18
+  },
+  {
+   "offset": 5616,
+   "rows": 42,
+   "bytes": 14
+  },
+  {
+   "offset": 6204,
+   "rows": 34,
+   "bytes": 12
+  },
+  {
+   "offset": 6612,
+   "rows": 28,
+   "bytes": 10
+  },
+  {
+   "offset": 6892,
+   "rows": 23,
+   "bytes": 8
+  },
+  {
+   "offset": 7076,
+   "rows": 19,
+   "bytes": 8
+  },
+  {
+   "offset": 7228,
+   "rows": 16,
+   "bytes": 6
+  },
+  {
+   "offset": 7324,
+   "rows": 14,
+   "bytes": 6
+  },
+  {
+   "offset": 7408,
+   "rows": 11,
+   "bytes": 6
+  },
+  {
+   "offset": 7474,
+   "rows": 9,
+   "bytes": 4
+  },
+  {
+   "offset": 7510,
+   "rows": 8,
+   "bytes": 4
+  },
+  {
+   "offset": 7542,
+   "rows": 6,
+   "bytes": 4
+  },
+  {
+   "offset": 7566,
+   "rows": 5,
+   "bytes": 4
+  }
+ ]
+}

@@ -35,7 +35,8 @@ lines between keys, or curves with `smooth`; a key can be a whole
 of them), `open` (trident opens
 up at any depth and can't collide), `shield` (immune to shots; `"closed"` =
 whenever not open), `repeat` (play N times), `loop` (jump back instead of
-ending). Enemy types: `ship`, `robot`, `trident`.
+ending). Enemy types: any in `sprites/*.json` (`ship`, `robot`, `trident` so
+far); each level loads up to 4 of them (`"enemies"`, see docs/sprites.md).
 
 **The engine handles**: free-slot allocation (level data never names a
 slot), up to 8 scenery objects, 8 enemies and 8 enemy bullets at once,
@@ -273,16 +274,20 @@ wing x up to about +/-28 keeps an open trident on screen at depth 2.
 slots) of `type` on `path`. Member *i* starts `i * interval` frames after
 the first, at x offset `x + i * dx`. `"mirror": true` flips the path left
 to right for every member; `"alternate": true` flips every other member.
-Enemy types:
+The `type` must be one of the level's enemy set: the top-level
+`"enemies": [...]` (1-4 names from `sprites/*.json`), default
+`["ship", "robot", "trident"]`. The set is loaded at level start into the
+engine's 4 enemy slots (natures `$83`, `$84`, `$85`, `$8A` in order);
+docs/sprites.md describes the sprite files and how to add a type.
 
-| Type | Nature | Sprites |
-|---|---|---|
-| `ship` | $83 | 15 distance sizes |
-| `robot` | $84 | 15 distance sizes |
-| `trident` | $85 | 5 distance sizes (depth 0-4; farther away it uses the smallest), plus 4 animation frames played at depth 0 |
+| Type | Sprites |
+|---|---|
+| `ship` | 15 distance sizes |
+| `robot` | 15 distance sizes |
+| `trident` | 5 distance sizes (depth 0-4; farther away it uses the smallest), plus 4 animation frames played at depth 0 |
 
-All three are flying types (`OF_FLY`: altitude scale floor of 12), solid
-and shootable.
+All three are flying types (`fly`: altitude scale floor of 12), solid
+and shootable; each type's flags are in its sprites/*.json.
 
 A shot enemy explodes and leaves its path. A path enemy hits the player by
 the same rule as scenery: Z below 16 and its sprite overlapping the Harrier

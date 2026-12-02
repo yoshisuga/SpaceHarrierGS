@@ -1,0 +1,102 @@
+{
+  "name": "Enemy set test: trident in slot 0, ship in slot 1, no robot (slots loaded per level)",
+  "theme": 0,
+  "speed": 16,
+  "probe_steps": [
+    1,
+    8,
+    15,
+    23,
+    70,
+    80,
+    95
+  ],
+  "probe_trace": true,
+  "probe_frames": 130,
+  "probe_invincible": true,
+  "check_waves": true,
+  "paths": {
+    "swoop": {
+      "keys": [
+        {
+          "t": 0,
+          "x": -60,
+          "alt": 130,
+          "depth": 4
+        },
+        {
+          "t": 16,
+          "x": 0,
+          "alt": 50,
+          "depth": 2
+        },
+        {
+          "t": 32,
+          "x": 60,
+          "alt": 130,
+          "depth": 4
+        }
+      ],
+      "fire": [
+        16
+      ]
+    },
+    "rise_and_away": {
+      "keys": [
+        {
+          "t": 0,
+          "x": 0,
+          "alt": 0,
+          "depth": 3
+        },
+        {
+          "t": 18,
+          "x": 0,
+          "alt": 150,
+          "depth": 3
+        },
+        {
+          "t": 40,
+          "x": 10,
+          "alt": 110,
+          "depth": 14
+        }
+      ],
+      "fire": [
+        20
+      ]
+    }
+  },
+  "events": [
+    {
+      "dist": 5,
+      "op": "wave",
+      "type": "trident",
+      "path": "swoop",
+      "count": 4,
+      "interval": 5,
+      "x": 0,
+      "dx": 0,
+      "alternate": true
+    },
+    {
+      "dist": 60,
+      "op": "wave",
+      "type": "ship",
+      "path": "rise_and_away",
+      "count": 4,
+      "interval": 6,
+      "x": 20,
+      "dx": 0,
+      "mirror": true
+    },
+    {
+      "dist": 300,
+      "op": "end"
+    }
+  ],
+  "enemies": [
+    "trident",
+    "ship"
+  ]
+}

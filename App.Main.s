@@ -40,7 +40,8 @@ Man_Rout        equ  $470000     ; compiled Harrier sprites (bank $47)
 Mountain_Rout   equ  $480000
 ROUT0           equ  $490000
 ROUT1           equ  $4A0000
-ROUT2           equ  $4B0000
+ROUT2           equ  $4B0000     ; enemy slots 0-1 (32 KB each)
+ESLOT_ROUT23    equ  $520000     ; enemy slots 2-3 (32 KB each; $4D is the checkerboard IMAGE)
 Chiffre_Rout    equ  $4C0000
 ROUT3           equ  $4F0000     ; dragon Face + Der
 ROUT4           equ  $500000     ; dragon Mid + Back
@@ -1746,6 +1747,20 @@ EBULLET_NATURE equ  $86       ; enemy bullet (animated TirAnim)
 DRAGON_HEAD   equ  $87        ; dragon head (hittable boss segment)
 DRAGON_BODY   equ  $88        ; dragon body segment — Mid sprites (approaching)
 DRAGON_BODY_B equ  $89        ; dragon body segment — Back sprites (retreating)
+ESLOT3_NATURE equ  $8A        ; enemy slot 3 (slots 0-2 are $83-$85)
+
+; Enemy sprite slots (docs/sprites.md): each level loads up to 4 enemy
+; types from .SPR files and builds them at level start
+ESLOT_COUNT   equ  4
+ESLOT_BASE    equ  92         ; shape numbers 92-155, 16 per slot
+ESLOT_FRAMES  equ  16
+FACE_BASE     equ  156        ; dragon and enemy-bullet shapes follow
+MID_BASE      equ  172
+BACK_BASE     equ  187
+FIRE_BASE     equ  203
+SPR_BUF       equ  $510000    ; 4 x 16 KB: the slots' .SPR files
+SPR_SLOT_SIZE equ  $4000
+ESET_MAX      equ  64         ; set table: count + paths, padded with zeros
 
 ; Object behaviour flags (ObjFlags table) — see docs/level-format.md
 OF_SOLID    equ  $01           ; kills the player on contact
@@ -2692,6 +2707,7 @@ CheckFireFrame
 ; file the game runs as a blank slate (no events, no ambient scenery).
 InitLevel
             rep    #$30
+            stz    EsetOff          ; default enemy set unless the level has one
             lda    #DEFAULT_SPEED
             sta    ScrollSpeed
             stz    LevelActive
@@ -2718,10 +2734,13 @@ InitLevel
             lda    #1
             sta    LevelActive
             sta    LevelEvtOn
+            ldal   LEVEL_BASE+12    ; enemy set table offset (0 = default)
+            sta    EsetOff
             ldal   LEVEL_BASE+5     ; theme ($FF = keep)
             and    #$00FF
             jsr    SetTheme
-:ilDone     rts
+:ilDone     jsr    LoadEnemySet
+            rts
 
 ; SetSpeed — A = speed in Z units/frame, clamped to SPEED_MIN..SPEED_MAX
 SetSpeed
@@ -5525,67 +5544,13 @@ CompileSprites
             sta    _FrmCnt
             jsr    CompileOneType
 
-            lda    #Tbl_Ship
-            sta    _FrmTblPtr
-            lda    #Ship_Shape
-            sta    _ShpBase
-            sep    #$20
-            lda    #^Ship_Shape
-            sta    _ShpBase+2
-            stz    _ShpBase+3
-            rep    #$20
-            lda    #Nb_Ship
-            sta    _FrmCnt
-            jsr    CompileOneType
+            ; Ship, robot and trident are no longer built here: enemy
+            ; sprites are per level (LoadEnemySet, enemy slots 92-155).
+            ; TirAnim was never drawn (enemy bullets use Fire) and is gone.
 
-            lda    #Tbl_TirAnim
-            sta    _FrmTblPtr
-            lda    #TirAnim_Shape
-            sta    _ShpBase
-            sep    #$20
-            lda    #^TirAnim_Shape
-            sta    _ShpBase+2
-            stz    _ShpBase+3
-            rep    #$20
-            lda    #Nb_TirAnim
-            sta    _FrmCnt
-            jsr    CompileOneType
-
-            ; --- ROUT2 group: Trident + Robot (own bank) ---
-            stz    $00
-            sep    #$20
-            lda    #^ROUT2
-            sta    $02
-            stz    $03
-            rep    #$20
-
-            lda    #Tbl_Trident
-            sta    _FrmTblPtr
-            lda    #Trident_Shape
-            sta    _ShpBase
-            sep    #$20
-            lda    #^Trident_Shape
-            sta    _ShpBase+2
-            stz    _ShpBase+3
-            rep    #$20
-            lda    #Nb_Trident
-            sta    _FrmCnt
-            jsr    CompileOneType
-
-            lda    #Tbl_Robot
-            sta    _FrmTblPtr
-            lda    #Robot_Shape
-            sta    _ShpBase
-            sep    #$20
-            lda    #^Robot_Shape
-            sta    _ShpBase+2
-            stz    _ShpBase+3
-            rep    #$20
-            lda    #Nb_Robot
-            sta    _FrmCnt
-            jsr    CompileOneType
-
-            ; --- ROUT3 group: dragon Face + Der ---
+            ; --- ROUT3 group: dragon Face (Der was never drawn: gone) ---
+            lda    #FACE_BASE
+            sta    $0C               ; shapes after the 4 enemy slots
             stz    $00
             sep    #$20
             lda    #^ROUT3
@@ -5603,19 +5568,6 @@ CompileSprites
             stz    _ShpBase+3
             rep    #$20
             lda    #Nb_Face
-            sta    _FrmCnt
-            jsr    CompileOneType
-
-            lda    #Tbl_Der
-            sta    _FrmTblPtr
-            lda    #Der_Shape
-            sta    _ShpBase
-            sep    #$20
-            lda    #^Der_Shape
-            sta    _ShpBase+2
-            stz    _ShpBase+3
-            rep    #$20
-            lda    #Nb_Der
             sta    _FrmCnt
             jsr    CompileOneType
 
@@ -5716,6 +5668,8 @@ CompileOneType
             sep    #$20
             lda    $10
             sta    Shape_Largeur,x
+            lda    $0E
+            sta    Shape_Hauteur,x   ; height (rows) = frame row count
             rep    #$20
             ; Compile this frame
             lda    MyDirectPage
@@ -5723,6 +5677,237 @@ CompileOneType
             dec    _FrmCnt
             bne    :cotLoop
             rts
+
+
+; =====================================================================
+; LoadEnemySet — load and build the level's enemy sprites (docs/sprites.md)
+; EsetOff = offset of the level's set table (0 = DefaultSet). The table:
+; count (1-4), then one GS/OS path per slot (word length + chars),
+; padded with zeros to ESET_MAX bytes. Skipped when the set is the one
+; already loaded. A slot whose file is missing or bad draws explosions.
+; =====================================================================
+LoadEnemySet
+            rep    #$30
+            ldy    #0
+            ldx    EsetOff
+            beq    :lesDef
+:lesCpL     ldal   LEVEL_BASE,x
+            sta    WantSet,y
+            inx
+            inx
+            iny
+            iny
+            cpy    #ESET_MAX
+            bcc    :lesCpL
+            bra    :lesCmp
+:lesDef     lda    DefaultSet,y
+            sta    WantSet,y
+            iny
+            iny
+            cpy    #ESET_MAX
+            bcc    :lesDef
+:lesCmp     ldy    #0
+:lesCmpL    lda    WantSet,y
+            cmp    LoadedSet,y
+            bne    :lesLoad
+            iny
+            iny
+            cpy    #ESET_MAX
+            bcc    :lesCmpL
+            rts                     ; already loaded
+
+:lesLoad    ; every slot starts empty (explosion sprites: safe to draw)
+            ldx    #0
+:lesClr     stx    _lesSlot
+            jsr    EslotFallback
+            ldx    _lesSlot
+            inx
+            inx
+            cpx    #ESLOT_COUNT*2
+            bcc    :lesClr
+
+            lda    WantSet
+            and    #$00FF
+            cmp    #ESLOT_COUNT+1
+            bcc    :lesCntOk
+            lda    #ESLOT_COUNT
+:lesCntOk   sta    _lesCount
+            lda    #1
+            sta    _lesPos          ; first path in WantSet
+            stz    _lesSlot
+:lesSlotL   lda    _lesSlot
+            lsr
+            cmp    _lesCount
+            BCSL   :lesDone
+            ; load the file: path at WantSet+_lesPos, into SPR_BUF+slot*16K
+            lda    #WantSet
+            clc
+            adc    _lesPos
+            sta    LF_Path
+            phk
+            phk
+            pla
+            and    #$00FF
+            sta    LF_Path+2
+            ldx    _lesSlot
+            lda    EslotBuf,x
+            sta    _lesBuf
+            sta    LF_DestAddr
+            lda    #^SPR_BUF
+            sta    LF_DestAddr+2
+            lda    #$FFFF
+            sta    FileIdx          ; not an AssetTbl file
+            ldy    _lesPos
+            lda    WantSet,y        ; path length
+            clc
+            adc    #2
+            adc    _lesPos
+            sta    _lesPos          ; next path
+            jsr    LoadOneFile
+            lda    LoadSuccess
+            BEQL   :lesNext
+            ldx    _lesBuf
+            ldal   SPR_BUF,x        ; 'SP'
+            cmp    #$5053
+            BNEL   :lesNext
+            ldal   SPR_BUF+3,x      ; frame count
+            and    #$00FF
+            BEQL   :lesNext
+            cmp    #ESLOT_FRAMES+1
+            BCSL   :lesNext
+            sta    _lesN
+            ldal   SPR_BUF+8,x      ; data offset
+            sta    _lesData
+            ; ShapeInfo: base (fixed), anim<<8 | depths, speed
+            ldx    _lesSlot
+            ldy    EslotSI,x
+            ldx    _lesBuf
+            ldal   SPR_BUF+4,x      ; depths (lo), anim frames (hi)
+            sta    ShapeInfo+2,y
+            ldal   SPR_BUF+6,x      ; anim speed (lo), flags (hi)
+            pha
+            and    #$00FF
+            sta    ShapeInfo+4,y
+            ldx    _lesSlot
+            lda    EslotBaseT,x
+            sta    ShapeInfo,y
+            ldy    EslotOF,x
+            pla
+            xba
+            and    #$00FF
+            sta    ObjFlags,y
+            ; build the sprites
+            phd
+            lda    MyDirectPage
+            tcd
+            lda    #$FF00
+            sta    $08               ; _MskAdr = $FFFF00 (auto-mask)
+            lda    #$00FF
+            sta    $0A
+            lda    #$FFFF
+            sta    $12               ; _Lgn = dynamic
+            sta    $14               ; _Col = dynamic
+            stz    $16               ; _Pixel = 0
+            ldx    _lesSlot
+            lda    EslotRout,x
+            sta    $00               ; _RoutAdr
+            lda    EslotRoutB,x
+            sta    $02
+            lda    EslotBaseT,x
+            sta    $0C               ; _TblNb
+            lda    _lesBuf
+            clc
+            adc    #12
+            sta    _FrmTblPtr        ; frame table: 3 words per frame
+            sep    #$20
+            lda    #^SPR_BUF
+            sta    _FrmTblPtr+2
+            rep    #$20
+            lda    _lesBuf
+            clc
+            adc    _lesData
+            sta    _ShpBase          ; pixel data
+            lda    #^SPR_BUF
+            sta    _ShpBase+2
+            lda    _lesN
+            sta    _FrmCnt
+            jsr    CompileOneType
+            lda    $00
+            ldx    _lesSlot
+            sta    EslotEnd,x       ; where its code ended (test probe)
+            pld
+            ; did it fit its 32 KB? (a lower slot must end below $8000; an
+            ; upper one must not wrap past $FFFF into the lower slot)
+            ldy    EslotRout,x
+            bne    :lesUpper
+            cmp    #$8000
+            bcc    :lesNext
+            jsr    EslotFallback    ; too big: explosions instead
+            bra    :lesNext
+:lesUpper   cmp    #$8000
+            bcs    :lesNext
+            jsr    EslotFallback    ; wrapped: this slot and the one below
+            ldx    _lesSlot
+            dex
+            dex
+            jsr    EslotFallback
+:lesNext    lda    _lesSlot
+            inc
+            inc
+            sta    _lesSlot
+            brl    :lesSlotL
+:lesDone    ldy    #0
+:lesSave    lda    WantSet,y
+            sta    LoadedSet,y
+            iny
+            iny
+            cpy    #ESET_MAX
+            bcc    :lesSave
+            rts
+
+; EslotFallback — X = slot*2: draw explosions, harmless (not solid,
+; not shootable) until a sprite file fills the slot
+EslotFallback
+            ldy    EslotSI,x
+            lda    #40              ; explosion shapes
+            sta    ShapeInfo,y
+            lda    #11
+            sta    ShapeInfo+2,y
+            lda    #0
+            sta    ShapeInfo+4,y
+            sta    EslotEnd,x
+            ldy    EslotOF,x
+            sta    ObjFlags,y
+            rts
+
+; per slot: ShapeInfo offset, ObjFlags offset, first shape number,
+; compiled code address, load buffer offset in SPR_BUF
+EslotSI     da     5*6,6*6,7*6,12*6
+EslotOF     da     5*2,6*2,7*2,12*2
+EslotBaseT  da     ESLOT_BASE,ESLOT_BASE+16,ESLOT_BASE+32,ESLOT_BASE+48
+EslotRout   da     $0000,$8000,$0000,$8000
+EslotRoutB  da     ^ROUT2,^ROUT2,^ESLOT_ROUT23,^ESLOT_ROUT23
+EslotBuf    da     0,SPR_SLOT_SIZE,SPR_SLOT_SIZE*2,SPR_SLOT_SIZE*3
+EslotEnd    ds     ESLOT_COUNT*2    ; low word of each slot's code end
+
+; Without a level set: the original three enemies
+DefaultSet  dfb    3
+            da     12
+            asc    'SPR/SHIP.SPR'
+            da     13
+            asc    'SPR/ROBOT.SPR'
+            da     15
+            asc    'SPR/TRIDENT.SPR'
+            ds     17               ; pad to ESET_MAX (64 - 1 - 14 - 15 - 17)
+WantSet     ds     ESET_MAX
+LoadedSet   ds     ESET_MAX
+EsetOff     ds     2
+_lesSlot    ds     2
+_lesCount   ds     2
+_lesPos     ds     2
+_lesBuf     ds     2
+_lesN       ds     2
+_lesData    ds     2
 
 
 ; =====================================================================
@@ -5791,6 +5976,7 @@ LoadOneFile
 :readOK
             _CloseGS _clRec
             lda    FileIdx
+            bmi    :noPtr            ; not an AssetTbl file (enemy sprites)
             asl
             asl
             tax
@@ -5798,7 +5984,7 @@ LoadOneFile
             sta    AssetPtrs,x
             lda    LF_DestAddr+2
             sta    AssetPtrs+2,x
-            lda    #1
+:noPtr      lda    #1
             sta    LoadSuccess
             inc    LoadCount
             rts
@@ -5850,11 +6036,13 @@ DrawFileBlock
 ; address ranges before loading assets or compiling sprites into them.
 ; =====================================================================
 ClaimMemory
-            ; Allocate all game memory in banks $40-$50 (high banks, away from GS/OS)
-            ; Single block: $400000-$50FFFF = 17 banks ($110000 bytes)
+            ; Allocate all game memory in banks $40-$52 (high banks, away from GS/OS)
+            ; Single block: $400000-$52FFFF = 19 banks ($130000 bytes);
+            ; bank $51 holds the level's enemy sprite files (SPR_BUF),
+            ; bank $52 enemy slots 2-3's built sprites
             pha                        ; result space (handle hi)
             pha                        ; result space (handle lo)
-            pea    $0011              ; size hi ($110000 = 17 × 64KB)
+            pea    $0013              ; size hi ($130000 = 19 × 64KB)
             pea    $0000              ; size lo
             lda    MyUserId
             pha                        ; user ID
@@ -6278,7 +6466,10 @@ Tbl_Fire
 ;   maxDepth:  number of depth entries (low byte)
 ;   numAnim:   number of animation frames at depth 0 (high byte)
 ;   animSpeed: FrameTimer right-shift count (1=every 2, 2=every 4, 3=every 8)
-; Index: 0=tree,1=rock,2=bush,3=bullet,4=explo,5=ship,6=robot,7=trident,8=ebullet,9=drgnHead,10=drgnBody,11=drgnBodyB
+; Index: 0=tree,1=rock,2=bush,3=bullet,4=explo,5-7=enemy slots 0-2,8=ebullet,
+; 9=drgnHead,10=drgnBody,11=drgnBodyB,12=enemy slot 3
+; Shape numbers: 24-91 scenery/shot/explosion, 92-155 enemy slots (16 each,
+; built per level), 156-171 Face, 172-186 Mid, 187-202 Back, 203-247 Fire
 ; =====================================================================
 ShapeInfo
 ;          baseShape, numAnim*256+maxDepth, animSpeed
@@ -6287,13 +6478,14 @@ ShapeInfo
             da     78,0*256+14,0      ; bush:    base 78, 14 depths, 0 anim
             da     51,0*256+11,0      ; bullet:  base 51, 11 depths, 0 anim
             da     40,0*256+11,0      ; explo:   base 40, 11 depths, 0 anim
-            da     92,0*256+15,0      ; ship:    base 92, 15 depths, 0 anim
-            da     131,0*256+15,0     ; robot:   base 131, 15 depths, 0 anim
-            da     122,4*256+5,2      ; trident: base 122, 5 depths, 4 anim, speed 2
-            da     209,6*256+15,0     ; ebullet: spun player shot, base 209 (see EB_SPIN_DEPTHS)
-            da     146,0*256+16,0     ; drgnHead: Face sprites, base 146, 16 depths
-            da     178,0*256+15,0     ; drgnBody: Mid sprites, base 178, 15 depths
-            da     193,0*256+16,0     ; drgnBodyB: Back sprites, base 193, 16 depths
+            da     ESLOT_BASE,0,0     ; enemy slot 0 ($83): set by LoadEnemySet
+            da     ESLOT_BASE+16,0,0  ; enemy slot 1 ($84)
+            da     ESLOT_BASE+32,0,0  ; enemy slot 2 ($85)
+            da     FIRE_BASE,6*256+15,0 ; ebullet: spun player shot (see EB_SPIN_DEPTHS)
+            da     FACE_BASE,0*256+16,0 ; drgnHead: Face sprites, 16 depths
+            da     MID_BASE,0*256+15,0  ; drgnBody: Mid sprites, 15 depths
+            da     BACK_BASE,0*256+16,0 ; drgnBodyB: Back sprites, 16 depths
+            da     ESLOT_BASE+48,0,0  ; enemy slot 3 ($8A)
 
 ; =====================================================================
 ; ObjFlags — behaviour flags per object type, same order as ShapeInfo
@@ -6305,13 +6497,14 @@ ObjFlags
             da     OF_SHOOT                           ; bush
             da     0                                  ; player bullet
             da     0                                  ; explosion
-            da     OF_SOLID+OF_SHOOT+OF_FLY           ; ship
-            da     OF_SOLID+OF_SHOOT+OF_FLY           ; robot
-            da     OF_SOLID+OF_SHOOT+OF_FLY           ; trident
+            da     0                                  ; enemy slot 0 (from its .SPR)
+            da     0                                  ; enemy slot 1
+            da     0                                  ; enemy slot 2
             da     OF_SOLID+OF_SHOOT                  ; enemy bullet
             da     OF_SOLID+OF_SHOOT                  ; dragon head (BossHit: health)
             da     OF_SOLID+OF_SHOOT                  ; dragon body (Mid): absorbs shots
             da     OF_SOLID+OF_SHOOT                  ; dragon body (Back): absorbs shots
+            da     0                                  ; enemy slot 3
 
 ; Ping-pong animation table: 0,1,2,3 with delay at peak before reversing
 ; Sequence: 0,1,2,3,3,3,2,1  (hold frame 3 for 3 ticks, then reverse)
@@ -6347,24 +6540,14 @@ AssetTbl
             adrl   _pOMBRE
             adrl   $417000         ; PIC/BUISSON.SHP
             adrl   _pBUISSO
-            adrl   $418000         ; PIC2/SHIP.SHP
-            adrl   _pSHIP
-            adrl   $419000         ; PIC2/TRIDENT.SHP
-            adrl   _pTRIDEN
             adrl   $41A200         ; PIC2/DIVERS.SHP
             adrl   _pDIVERS
             adrl   $425000         ; DRAGON/FACE.SHP
             adrl   _pFACE
-            adrl   $427000         ; DRAGON/DER.SHP
-            adrl   _pDER
             adrl   $429000         ; DRAGON/MID.SHP
             adrl   _pMID
             adrl   $435800         ; DRAGON/BACK.SHP (was $42B000: overlapped MID.SHP)
             adrl   _pBACK
-            adrl   $42C000         ; PIC/ROBOT.SHP
-            adrl   _pROBOT
-            adrl   $42E000         ; PIC/TIRANIM.SHP
-            adrl   _pTIRANIM
             adrl   $430000         ; SIDEBAR
             adrl   _pSIDEBAR
             adrl   $432000         ; PIC/EBULLET.SHP (enemy bullets)
@@ -6954,60 +7137,10 @@ Decalage_Y  dfb    56,44,34,28,22,18,15,12,10,8,6,5,4,3,2,1
 
 ; =====================================================================
 ; Shape_Hauteur — sprite height (rows) indexed by TABLE_ROUT entry
-; Entries 0-23 unused (damier/man), padded with zeros.
+; (0-23: damier/man, unused)
 ; =====================================================================
 Shape_Hauteur
-            ds     24,0           ; padding for entries 0-23
-
-            ; Tree (entries 24-39, depths 0-15)
-            dfb    $79,$50,$3C,$30,$28,$21,$1D,$19
-            dfb    $17,$14,$13,$11,$11,$10,$0F,$0E
-
-            ; Explosion (entries 40-50)
-            dfb    36,29,23,19,18,15,14,12,10,9,8
-
-            ; Tir (entries 51-61)
-            dfb    14,14,10,8,7,6,5,4,4,4,3
-
-            ; Pierre (entries 62-69)
-            dfb    29,20,14,11,10,9,7,6
-
-            ; Ombre (entries 70-77)
-            dfb    12,9,6,5,4,3,2,1
-
-            ; Buisson (entries 78-91)
-            dfb    29,18,14,11,9,8,7,6,5,5,4,4,4,2
-
-            ; Ship (entries 92-106)
-            dfb    35,22,16,13,10,9,7,6,6,5,4,4,4,3,3
-
-            ; TirAnim (entries 107-121)
-            ; 0-5: 6 rotation frames at max size, 6-14: 9 scaling depths
-            dfb    14,22,28,30,28,22
-            dfb    20,12,8,6,6,4,4,4,4
-
-            ; Trident (entries 122-130)
-            dfb    48,42,34,23,18,15,12,11,7
-
-            ; Robot (entries 131-145)
-            dfb    96,72,56,42,34,28,23,19,16,14,11,9,8,6,5
-
-            ; Face (entries 146-161, 16 depths)
-            dfb    76,51,38,30,25,22,19,15,15,13,13,12,11,9,9,8
-
-            ; Der (entries 162-177, 16 depths)
-            dfb    75,50,37,29,24,21,18,16,15,13,12,10,10,8,7,7
-
-            ; Mid (entries 178-192, 15 depths)
-            dfb    39,25,19,15,13,10,9,8,7,5,5,4,4,4,3
-
-            ; Back (entries 193-208, 16 depths)
-            dfb    50,33,25,20,15,14,12,10,10,8,7,8,6,5,5,5
-
-            ; Enemy bullets (entries 209-253: depths 0-5 x 6 spin, then 6-14)
-            dfb    38,38,38,38,38,38,30,30,30,30,30,30,23,23,23,23
-            dfb    23,23,19,19,19,19,19,19,15,15,15,15,15,15,13,13
-            dfb    13,13,13,13,5,4,4,3,2,2,2,2,2
+            ds     256,0          ; set by CompileOneType (= row count)
 
 ; =====================================================================
 ; MULTI lookup tables (FTA's SPACE.S)

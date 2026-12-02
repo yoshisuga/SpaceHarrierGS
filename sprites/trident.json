@@ -1,0 +1,61 @@
+{
+ "name": "trident",
+ "file": "TRIDENT.SPR",
+ "source_shp": "PIC2/TRIDENT.SHP",
+ "depths": 5,
+ "anim_frames": 4,
+ "anim_speed": 2,
+ "flags": [
+  "solid",
+  "shoot",
+  "fly"
+ ],
+ "note": "frames 0-3: animation at depth 0 (ping-pong); frames 4-8: depths 0-4",
+ "frames": [
+  {
+   "offset": 0,
+   "rows": 48,
+   "bytes": 32
+  },
+  {
+   "offset": 1540,
+   "rows": 42,
+   "bytes": 28
+  },
+  {
+   "offset": 2720,
+   "rows": 34,
+   "bytes": 24
+  },
+  {
+   "offset": 3540,
+   "rows": 23,
+   "bytes": 16
+  },
+  {
+   "offset": 3912,
+   "rows": 18,
+   "bytes": 14
+  },
+  {
+   "offset": 4168,
+   "rows": 15,
+   "bytes": 12
+  },
+  {
+   "offset": 4352,
+   "rows": 12,
+   "bytes": 10
+  },
+  {
+   "offset": 4476,
+   "rows": 11,
+   "bytes": 8
+  },
+  {
+   "offset": 4568,
+   "rows": 7,
+   "bytes": 4
+  }
+ ]
+}

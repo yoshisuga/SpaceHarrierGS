@@ -9,8 +9,12 @@ Format spec: docs/level-format.md
 
 import argparse
 import json
+import os
 import struct
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import sprites  # noqa: E402  (enemy sprite registry: sprites/*.json)
 
 MAGIC = b"SHLV"
 VERSION = 1
@@ -28,12 +32,14 @@ TYPES = {
     "bush": (2, 14),
 }
 
-# Enemy types available to waves: name -> nature code
-ENEMIES = {
-    "ship": 0x83,       # 15 distance sizes
-    "robot": 0x84,      # 15 distance sizes
-    "trident": 0x85,    # 5 distance sizes (depth 0-4), animates at depth 0
-}
+# Enemy sprite slots (docs/sprites.md): a level's "enemies" (up to 4
+# types from sprites/*.json) are loaded into the engine's slots at level
+# start; slot i's enemies have nature ESLOT_NATURES[i].
+ESLOT_NATURES = [0x83, 0x84, 0x85, 0x8A]
+DEFAULT_ENEMIES = ["ship", "robot", "trident"]   # the engine's DefaultSet
+ESET_MAX = 64              # set table bytes (count + paths, zero padded)
+# Enemy types available to this level's waves: name -> nature (per level)
+ENEMIES = {}
 MAX_WAVE = 8
 
 # Bosses: name -> head nature. The body uses the dragon body natures.
@@ -587,7 +593,8 @@ def encode_event(ev, idx):
     if op == "wave":
         etype = ev.get("type")
         if etype not in ENEMIES:
-            raise LevelError(f"{where}: unknown enemy type '{etype}' (known: {', '.join(ENEMIES)})")
+            raise LevelError(f"{where}: enemy type '{etype}' is not in this level's "
+                             f"\"enemies\" ({', '.join(ENEMIES)})")
         path = ev.get("path")
         if path not in PATH_INDEX:
             raise LevelError(f"{where}: unknown path '{path}'")
@@ -635,7 +642,37 @@ def encode_event(ev, idx):
     raise LevelError(f"{where}: unknown op '{op}'")
 
 
+def enemy_set(src):
+    """The level's enemy types -> (name -> nature, set table bytes or b"").
+    Without "enemies" the engine's default set is used (no table)."""
+    names = src.get("enemies")
+    explicit = names is not None
+    names = DEFAULT_ENEMIES if names is None else names
+    known = sprites.registry()
+    if not isinstance(names, list) or not 1 <= len(names) <= len(ESLOT_NATURES):
+        raise LevelError(f"enemies: a list of 1-{len(ESLOT_NATURES)} sprite types")
+    if len(set(names)) != len(names):
+        raise LevelError("enemies: each type once")
+    for n in names:
+        if n not in known:
+            raise LevelError(f"enemies: unknown sprite type '{n}' "
+                             f"(sprites/*.json: {', '.join(known)})")
+    nat = {n: ESLOT_NATURES[i] for i, n in enumerate(names)}
+    if not explicit:
+        return nat, b""
+    table = bytearray([len(names)])
+    for n in names:
+        path = ("SPR/" + known[n]["file"]).encode()
+        table += struct.pack("<H", len(path)) + path
+    if len(table) > ESET_MAX:
+        raise LevelError("enemies: sprite file names too long for the set table")
+    return nat, bytes(table) + bytes(ESET_MAX - len(table))
+
+
 def compile_level(src):
+    nat, eset = enemy_set(src)
+    ENEMIES.clear()
+    ENEMIES.update(nat)
     theme = src.get("theme", 0xFF)
     if theme != 0xFF and not 0 <= theme < NUM_THEMES:
         raise LevelError(f"header: theme must be 0-{NUM_THEMES - 1}")
@@ -686,8 +723,10 @@ def compile_level(src):
         last = events[order[-1]].get("dist", 0) if events else 0
         body += struct.pack("<HBB", last, OP_END, 4)
     first_event = bbase + len(bdata)
-    header = MAGIC + struct.pack("<BBHHH4x", VERSION, theme, speed, first_event, ptab_off)
-    data = header + ptab + pdata + bdata + body
+    eset_off = HEADER_SIZE + len(ptab) + len(pdata) + len(bdata) + len(body) if eset else 0
+    header = MAGIC + struct.pack("<BBHHHH2x", VERSION, theme, speed, first_event, ptab_off,
+                                 eset_off)
+    data = header + ptab + pdata + bdata + body + eset
     if len(data) > MAX_SIZE:
         raise LevelError(f"level is {len(data)} bytes, max {MAX_SIZE}")
     return bytes(data)
@@ -697,9 +736,18 @@ def dump(data):
     names = {OP_END: "END", OP_SPEED: "SPEED", OP_AMBIENT: "AMBIENT",
              OP_PLACE: "PLACE", OP_THEME: "THEME", OP_LOOP: "LOOP", OP_WAVE: "WAVE",
              OP_FORMATION: "FORMATION", OP_BOSS: "BOSS"}
-    ver, theme, speed, first, ptab = struct.unpack_from("<BBHHH", data, 4)
+    ver, theme, speed, first, ptab, eset = struct.unpack_from("<BBHHHH", data, 4)
     print(f"header: v{ver} theme={theme} speed={speed} first=${first:04X} "
           f"paths=${ptab:04X} size={len(data)}")
+    if eset:
+        n, p, files = data[eset], eset + 1, []
+        for _ in range(n):
+            ln = struct.unpack_from("<H", data, p)[0]
+            files.append(data[p + 2:p + 2 + ln].decode())
+            p += 2 + ln
+        print(f"  enemy set at ${eset:04X}: {', '.join(files)}")
+    else:
+        print("  enemy set: engine default (ship, robot, trident)")
     if ptab:
         n = struct.unpack_from("<H", data, ptab)[0]
         for i in range(n):
@@ -709,7 +757,7 @@ def dump(data):
             print(f"  path {i} at ${po:04X}: {frames} frames, loop "
                   f"{'none' if loop == 0xFFFF else loop}, fire at {fires}")
     p = first
-    while p < len(data):
+    while p < (eset or len(data)):
         dist, op, ln = struct.unpack_from("<HBB", data, p)
         print(f"  ${p:04X} dist={dist:5d} {names.get(op, op):8s} len={ln:2d} "
               f"{data[p + 4:p + ln].hex(' ')}")
