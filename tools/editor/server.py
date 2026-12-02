@@ -10,6 +10,7 @@ engine would do with exactly the bytes that go on the disk.
 
   GET  /api/levels               level files under levels/ (and levels/bosses/)
   GET  /api/level?name=x.json    a level's source text
+  GET  /api/mtime?name=x.json    its modification time (the page polls it)
   POST /api/level?name=x.json    save (only if it parses and compiles)
   POST /api/simulate             body = level JSON text -> frames + sprites
   GET  /api/sprite/<key>.png     a sprite's frames side by side (game colours)
@@ -187,6 +188,9 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/level":
                 p = level_path(q.get("name", [""])[0])
                 return self.send(200, open(p, "rb").read(), "text/plain; charset=utf-8")
+            if u.path == "/api/mtime":
+                p = level_path(q.get("name", [""])[0])
+                return self.send(200, {"mtime": os.path.getmtime(p)})
             if u.path.startswith("/api/sprite/") and u.path.endswith(".png"):
                 png, _ = atlas(u.path[len("/api/sprite/"):-4])
                 if png is None:

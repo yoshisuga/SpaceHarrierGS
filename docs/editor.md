@@ -17,6 +17,14 @@ listens on 127.0.0.1 and writes nothing but the levels you save.
   that goes on the disk.
 - **Save** (Cmd/Ctrl+S): compiles first and refuses to save a level that
   doesn't compile.
+- **Live:** the preview re-runs 400 ms after you stop typing, on the same
+  frame (and keeps playing). While the JSON is broken the status line shows
+  the error and the last good preview stays up. The tab title gets a "•"
+  while there are unsaved edits.
+- **Edit anywhere:** the page watches the level file. Change it in a text
+  editor (or have Claude change it) and the preview reloads within a second.
+  If the JSON pane has unsaved edits it doesn't overwrite them: the status
+  line says the file changed, and Load takes the disk version.
 - **Game view:** the 256×200 play area with the IIgs pixel aspect. Every
   object is placed and sized like `Print_Shape` (DecZ4, Decalage_Y, the
   `fly` altitude floor). Enemy types imported as PNG frames

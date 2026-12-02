@@ -105,21 +105,36 @@ async function listLevels() {
   if (names.includes(last)) sel.value = last;
 }
 
-async function load() {
+// The file as last loaded or saved, and its modification time on disk:
+// the page is "modified" when the JSON pane differs from it.
+let savedText = "", diskMtime = 0, lastRun = null, typingTimer = null;
+const dirty = () => $("src").value !== savedText;
+function markDirty() { document.title = (dirty() ? "• " : "") + "Level preview — " + (current || ""); }
+
+async function load(keepFrame, verb = "loaded") {
   const name = $("levels").value;
-  $("src").value = await api("/api/level?name=" + encodeURIComponent(name));
+  const text = await api("/api/level?name=" + encodeURIComponent(name));
+  diskMtime = (await api("/api/mtime?name=" + encodeURIComponent(name))).mtime;
+  if (name !== current) frame = 0;
+  $("src").value = savedText = text;
   localStorage.setItem("level", name);
   current = name;
-  status("loaded " + name);
-  await run();
+  markDirty();
+  await run(keepFrame);
+  if (sim && lastRun === text) status(verb + " " + name + " — " + $("status").textContent, "ok");
 }
 
-async function run() {
+async function run(keepPlaying) {
+  const text = $("src").value, wasPlaying = playing;
   stop();
-  status("compiling…");
   try {
-    sim = await api("/api/simulate", { method:"POST", body:$("src").value });
-  } catch (e) { status(e.message, "err"); return; }
+    sim = await api("/api/simulate", { method:"POST", body:text });
+    lastRun = text;
+  } catch (e) {            // keep showing the last good preview
+    status(e.message, "err");
+    if (wasPlaying && keepPlaying) play();
+    return;
+  }
   for (const k in sim.sprites) {
     const s = sim.sprites[k];
     if (s.art && !images[s.key]) {
@@ -132,6 +147,7 @@ async function run() {
   frame = Math.min(frame, sim.frames.length - 1);
   status(`${sim.size} bytes, ${sim.frames.length} frames simulated`, "ok");
   drawTimeline(); draw();
+  if (wasPlaying && keepPlaying) play();
 }
 
 async function save() {
@@ -139,8 +155,11 @@ async function save() {
   try {
     const r = await api("/api/level?name=" + encodeURIComponent(name),
                         { method:"POST", body:$("src").value });
+    savedText = $("src").value;
+    diskMtime = (await api("/api/mtime?name=" + encodeURIComponent(name))).mtime;
+    markDirty();
     status(`saved ${r.saved} (${r.size} bytes compiled)`, "ok");
-    await run();
+    await run(true);
   } catch (e) { status("not saved: " + e.message, "err"); }
 }
 
@@ -274,8 +293,31 @@ $("fwd").onclick = () => go(frame + 1);
 $("scrub").oninput = e => go(+e.target.value);
 $("fps").onchange = () => { if (playing) { stop(); play(); } };
 $("labels").onchange = draw; $("trails").onchange = draw;
-$("load").onclick = load; $("run").onclick = run; $("save").onclick = save;
-$("levels").onchange = load;
+$("load").onclick = () => load(true); $("run").onclick = () => run(true); $("save").onclick = save;
+$("levels").onchange = () => {
+  if (dirty() && !confirm("Discard unsaved changes to " + current + "?")) { $("levels").value = current; return; }
+  load();
+};
+
+// Live preview: re-simulate 400 ms after typing stops (same frame, keeps playing)
+$("src").addEventListener("input", () => {
+  markDirty();
+  clearTimeout(typingTimer);
+  typingTimer = setTimeout(() => { if ($("src").value !== lastRun) run(true); }, 400);
+});
+
+// Watch the file: changed on disk (text editor, Claude...) -> reload, unless
+// the JSON pane has unsaved edits (then just say so)
+setInterval(async () => {
+  if (!current || document.hidden) return;
+  try {
+    const m = (await api("/api/mtime?name=" + encodeURIComponent(current))).mtime;
+    if (m === diskMtime) return;
+    if (dirty()) { diskMtime = m; status(current + " changed on disk — Load to take it (your edits are unsaved)", "err"); return; }
+    await load(true, "changed on disk, reloaded");
+  } catch (e) { /* server restarting: try again next tick */ }
+}, 1000);
+window.addEventListener("beforeunload", e => { if (dirty()) e.preventDefault(); });
 document.addEventListener("keydown", e => {
   const mod = e.metaKey || e.ctrlKey;
   if (mod && e.key === "Enter") { e.preventDefault(); run(); return; }
@@ -287,7 +329,7 @@ document.addEventListener("keydown", e => {
   else if (e.key === "Home") go(0);
 });
 
-listLevels().then(load).catch(e => status(e.message, "err"));
+listLevels().then(() => load()).catch(e => status(e.message, "err"));
 </script>
 </body>
 </html>
