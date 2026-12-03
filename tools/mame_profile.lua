@@ -9,6 +9,7 @@
 --      PROFILE_SECS  emulated seconds to profile (default 4)
 --      PROFILE_OUT   output path
 --      PROFILE_FROM  LevelStep to start at (default 20)
+--      PROFILE_CAP=1 keep the game's frame cap (default: lifted, raw speed)
 
 local syms = {}
 for k, v in string.gmatch(os.getenv("PROFILE_SYMS") or "", "([%w_]+)=(%x+)") do
@@ -74,6 +75,11 @@ sub = emu.add_machine_frame_notifier(function()
     if not a then nextSearch = now + 2; return end
     base = a - syms.Decalage_Y
     print(string.format("PROFILE segment base $%06X", base))
+    -- measure the raw frame rate: lift the game's frame cap (FrameCap),
+    -- unless PROFILE_CAP=1
+    if syms.FrameTicks and os.getenv("PROFILE_CAP") ~= "1" then
+      sp:write_u16(base + syms.FrameTicks, 0)
+    end
     return
   end
   if not t0 then

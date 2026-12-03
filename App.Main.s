@@ -452,6 +452,7 @@ _DrawMan    equ    *-3                ; points to the 3-byte JSL operand
             inc    AnimClock          ; sprite animations (every frame)
             jsr    UpdateFPS          ; debug FPS readout (F toggles)
             jsr    UpdateText         ; level messages (TEXT events)
+            jsr    FrameCap           ; no faster than FrameTicks per frame
             jsr    WaitVBL            ; sync before revealing new frame
             sep    #$20
             lda    #$00
@@ -1212,6 +1213,34 @@ _fpsDTenth  ds     2
 _dvN        ds     2
 _dvD        ds     2
 _dvR        ds     2
+
+; =====================================================================
+; FrameCap — hold the frame rate down. Everything in the game moves a
+; fixed amount per frame, so the game's speed follows the frame rate:
+; without a cap, light scenes (still ground) ran much faster than busy
+; ones. Waits until FrameTicks system ticks (60 Hz, GetTick) have passed
+; since the last frame was shown. A frame that took longer goes at once.
+; FrameTicks 4 = at most 15 frames/s; 0 = no cap (tools/profile.sh).
+; =====================================================================
+FrameCap
+:fcWait     pha
+            pha
+            _GetTick
+            pla                       ; ticks, low word
+            sta    _fcNow
+            pla
+            lda    _fcNow
+            sec
+            sbc    LastShowTick       ; ticks since the last frame (wraps)
+            cmp    FrameTicks
+            bcc    :fcWait
+            lda    _fcNow
+            sta    LastShowTick
+            rts
+
+FrameTicks  da     4                 ; ticks per frame at least (15 fps)
+LastShowTick da    0
+_fcNow      ds     2
 
 ; =====================================================================
 ; WaitVBL — wait for vertical blanking period

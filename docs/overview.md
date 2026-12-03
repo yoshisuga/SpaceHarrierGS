@@ -95,7 +95,7 @@ bits of `$C034`):
 | 9 | `Print_Shape` | Objects back to front, player collision checks |
 | 10 | Harrier | Self-modified `JSL TABLE_ROUT+4` for the current frame |
 | 11 | Overlays | `UpdateFPS` (F toggles), `UpdateText` (level messages) |
-| 12 | `WaitVBL`, copy | `TSBSpan` (sky band), `CopyLower` (rows, or only drawn-over columns when the ground is still) |
+| 12 | `FrameCap`, `WaitVBL`, copy | `TSBSpan` (sky band), `CopyLower` (rows, or only drawn-over columns when the ground is still) |
 
 ---
 
@@ -308,7 +308,14 @@ tools/play.sh levels/demo_showcase.json
 tools/profile.sh 15 test/play.2mg 250    # seconds, disk, start at LevelStep
 ```
 
-`tools/profile.sh` runs the game in MAME and prints the frame rate (game
+The game moves everything a fixed amount per frame, so its speed follows
+the frame rate. `FrameCap` (before `WaitVBL`) holds it to at most one
+frame per `FrameTicks` system ticks (60 Hz `GetTick`): 4 = 15 frames/s.
+Raise it to slow the game down, lower it to speed it up; scenes too busy
+to reach the cap are unaffected.
+
+`tools/profile.sh` lifts the cap (`FrameTicks` = 0; `PROFILE_CAP=1`
+keeps it) and runs the game in MAME. It prints the frame rate (game
 frames counted from `_fpsFrames`) and a table of memory accesses per
 routine. The level advances with time, not frames, so its step rate is
 no frame rate (the level tests' probe counts frames by a write tap on

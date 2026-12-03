@@ -8,7 +8,7 @@ set -e
 cd "$(dirname "$0")/.."
 OUT="$(pwd)/test"
 mkdir -p "$OUT"
-PROFILE_SYMS=$(python3 tools/syms.py MAINSEG_Output.txt Decalage_Y LevelStep _fpsFrames)
+PROFILE_SYMS=$(python3 tools/syms.py MAINSEG_Output.txt Decalage_Y LevelStep _fpsFrames FrameTicks)
 export PROFILE_SYMS PROFILE_SECS="${1:-4}" PROFILE_OUT="$OUT/profile.txt"
 export PROFILE_FROM="${3:-20}"
 DISK=""
