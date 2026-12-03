@@ -314,5 +314,35 @@ Harrier and the FPS readout lower it.
 - The FPS readout redraws itself every frame and only marks its rows dirty
   when the value changes.
 
+### Still ground (`CopyLower`, 2026-12)
+
+Each byte copied to the display costs a 1 MHz cycle, so the copy was about
+half of every frame. Below the sky band (mountains, checkerboard, the rows
+under it) the copy is `CopyLower`:
+
+- When `Coordonnee_X`, `Ligne_Damier` and `BackdropOfs` are the same as
+  last frame (the Harrier in the middle of the screen, where
+  `Table_Vitesse` gives no lateral scroll, and the horizon unchanged), the
+  mountains and checkerboard drawn this frame are identical to what the
+  display shows. Only the columns something was drawn over, this frame or
+  last, are copied: per 8-row group (`GRP_N` = 25), the union of
+  `GrpL`/`GrpR` and `LastGrpL`/`LastGrpR`, with `TSBSpan`.
+- Otherwise (scrolling, horizon change, new backdrop, first frame of a
+  level: `GndValid` = 0) every row from the band's end down is copied
+  (`TSBRows`).
+- Everything drawn into the play area marks its rectangle with `MarkGrp`
+  (A = top row, Y = height, `_mgL`/`_mgR` = columns): `Print_Shape`, the
+  Harrier, the FPS readout and `UpdateText`. Something drawn without it
+  leaves trails on still ground. The Harrier's frames are compiled straight
+  from `Man_Tbl`, not by `CompileOneType`, so `Shape_Hauteur` has no height
+  for them: it marks a fixed 48 rows.
+- `levels/test_ghost.json` turns the camera, stops it and moves the
+  Harrier about; `tools/check_ghost.py` fails if anything stays behind
+  (outside the Harrier box, a sky row must have one colour and a
+  checkerboard row two).
+
+The redraw into the shadow buffer is unchanged (fast RAM); only the copy
+shrinks. Showcase in MAME: 15.5 -> 20.3 frames/s with the ground still.
+
 Measured with the FPS readout: 8.5 to about 14.5 fps in MAME. The real
 machine measured 7.8-8 before this change, matching MAME.

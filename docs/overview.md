@@ -95,7 +95,7 @@ bits of `$C034`):
 | 9 | `Print_Shape` | Objects back to front, player collision checks |
 | 10 | Harrier | Self-modified `JSL TABLE_ROUT+4` for the current frame |
 | 11 | Overlays | `UpdateFPS` (F toggles), `UpdateText` (level messages) |
-| 12 | `WaitVBL`, copy | `TSBSpan` / `TSBRows`: changed rows to the display |
+| 12 | `WaitVBL`, copy | `TSBSpan` (sky band), `CopyLower` (rows, or only drawn-over columns when the ground is still) |
 
 ---
 
@@ -271,6 +271,7 @@ Position: `TBA[HarrierRow] + HarrierCol`.
 | `PlayerDead`, `Invincible` | Death sequence, invincibility frames |
 | `FrameTimer` | Frame counter (animation) |
 | `DirtyTop`, `SkyL`, `SkyR` | Rows / sky columns drawn this frame (copy to screen) |
+| `GrpL`, `GrpR` | Columns drawn this frame per 8-row group (`MarkGrp`; `CopyLower` on still ground) |
 | `MyDirectPage` | OS-assigned direct page |
 
 ---
@@ -310,7 +311,8 @@ tools/profile.sh 15 test/play.2mg 250    # seconds, disk, start at LevelStep
 `tools/profile.sh` runs the game in MAME and prints the frame rate (game
 frames counted from `_fpsFrames`) and a table of memory accesses per
 routine. The level advances with time, not frames, so its step rate is
-no frame rate. Access counts are not time: a write to the shadowed
+no frame rate (the level tests' probe counts frames by a write tap on
+`AnimClock`, for the same reason). Access counts are not time: a write to the shadowed
 screen (`TSBRows`, `TSBSpan`) costs a 1 MHz cycle, so the copy to the
 display takes far more of each frame than its share of accesses suggests.
 

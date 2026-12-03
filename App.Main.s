@@ -334,6 +334,12 @@ Taille          equ  16
             lda    #128               ; empty sky span: SkyL > SkyR
             sta    SkyL
             stz    SkyR
+            ldx    #GRP_N*2-2         ; empty spans in every row group
+:grpClr     sta    GrpL,x
+            stz    GrpR,x
+            dex
+            dex
+            bpl    :grpClr
 
             ; Set up SCBs: checker palette banding + sky gradient
             jsr    SetupDamierSCB
@@ -414,7 +420,18 @@ _dmrJsl     jsl    $000000            ; operand patched above
 :hSkyR      cmp    SkyR
             bcc    :hSkyOk
             sta    SkyR
-:hSkyOk     lda    HarrierRow
+:hSkyOk     lda    HarrierCol         ; its row groups (CopyLower)
+            sta    _mgL
+            clc
+            adc    #16
+            cmp    #128
+            bcc    :hGrpR
+            lda    #128
+:hGrpR      sta    _mgR
+            ldy    #48                ; every Harrier frame is 48 rows (Man_Tbl;
+            lda    HarrierRow         ; not in Shape_Hauteur)
+            jsr    MarkGrp
+            lda    HarrierRow
             asl
             tax
             lda    TBA,x
@@ -469,8 +486,7 @@ _DrawMan    equ    *-3                ; points to the 3-byte JSL operand
             sta    _spR
             lda    _crTmp2
             jsr    TSBSpan
-:noSkyTsb   lda    _bandEnd           ; mountains, ground: full rows
-            jsr    TSBRows            ; copy aux → display
+:noSkyTsb   jsr    CopyLower          ; mountains, ground: rows or spans
             lda    DirtyTop
             sta    LastDirtyTop
             lda    SkyL
@@ -724,8 +740,15 @@ UpdateFPS
             sta    SkyL
 :ufL        lda    #FPS_COL+8        ; four glyphs x 2 bytes
             cmp    SkyR
-            bcc    :ufRts
+            bcc    :ufGrp
             sta    SkyR
+:ufGrp      lda    #FPS_COL
+            sta    _mgL
+            lda    #FPS_COL+8
+            sta    _mgR
+            ldy    #8
+            lda    #FPS_ROW
+            jsr    MarkGrp
 :ufRts      rts
 
 ; UpdateText — draw every active message (TEXT events, LevelText) and
@@ -768,8 +791,16 @@ UpdateText
             sta    SkyL
 :utL        lda    MsgR,x
             cmp    SkyR
-            bcc    :utNext
+            bcc    :utGrp
             sta    SkyR
+:utGrp      lda    MsgL,x
+            sta    _mgL
+            lda    MsgR,x
+            sta    _mgR
+            ldy    #8
+            lda    MsgRow,x
+            jsr    MarkGrp
+            ldx    _utIdx
 :utNext     inx
             inx
             cpx    #MSG_MAX*2
@@ -1146,6 +1177,23 @@ SkyR        ds     2
 LastSkyL    da     0                 ; ... last frame (first frame: full width)
 LastSkyR    da     128
 _bandEnd    ds     2
+; Row groups (CopyLower): 8-row bands, each with the columns drawn into it
+; this frame and last [GrpL, GrpR) (bytes; empty when L >= R)
+GRP_N       equ    25
+GrpL        ds     GRP_N*2
+GrpR        ds     GRP_N*2
+LastGrpL    ds     GRP_N*2
+LastGrpR    ds     GRP_N*2
+GndValid    da     0                 ; 1 once the display holds a full frame
+LastCamX    ds     2                 ; Coordonnee_X, Ligne_Damier, BackdropOfs
+LastLigne   ds     2                 ; ... of the last frame
+LastBdOfs   ds     2
+_mgL        ds     2
+_mgR        ds     2
+_mgTop      ds     2
+_mgEnd      ds     2
+_clRow      ds     2
+_clEnd      ds     2
 _fpsCached  da     $FFFF
 _fpsG0      ds     2
 _fpsG1      ds     2
@@ -1496,6 +1544,123 @@ TSBRows
 ; word L, with an RTS patched in at word R for the duration of the call.
 ; In: A = first row, Y = row count, _spL/_spR = first/end word (0-64)
 ; =====================================================================
+; MarkGrp — widen the column span of the 8-row groups that rows
+; [A, A+Y) touch to include [_mgL, _mgR). Keeps nothing (A/X/Y clobbered).
+MarkGrp     cpy    #0
+            beq    :mgRts
+            cmp    #200
+            bcs    :mgRts
+            sta    _mgTop
+            tya
+            clc
+            adc    _mgTop
+            dec                      ; last row
+            cmp    #200
+            bcc    :mgLast
+            lda    #199
+:mgLast     lsr
+            lsr
+            lsr
+            asl
+            sta    _mgEnd            ; last group * 2
+            lda    _mgTop
+            lsr
+            lsr
+            lsr
+            asl
+            tax
+:mgLoop     lda    _mgL
+            cmp    GrpL,x
+            bcs    :mgL
+            sta    GrpL,x
+:mgL        lda    _mgR
+            cmp    GrpR,x
+            bcc    :mgR
+            sta    GrpR,x
+:mgR        cpx    _mgEnd
+            bcs    :mgRts
+            inx
+            inx
+            bra    :mgLoop
+:mgRts      rts
+
+; CopyLower — copy rows _bandEnd-199 (mountains, ground) to the display.
+; When the camera, horizon and backdrop are as last frame, the mountains
+; and checkerboard drawn this frame are identical to what the display
+; already shows, so only the columns sprites, text or the FPS readout
+; covered this frame or last need copying, per 8-row group. Otherwise
+; every row is copied.
+CopyLower   lda    GndValid
+            beq    :clFull
+            lda    Coordonnee_X
+            cmp    LastCamX
+            bne    :clFull
+            lda    Ligne_Damier
+            cmp    LastLigne
+            bne    :clFull
+            lda    BackdropOfs
+            cmp    LastBdOfs
+            bne    :clFull
+            lda    _bandEnd
+            sta    _clRow
+:clGrp      lda    _clRow
+            cmp    #200
+            bcs    :clSave
+            lsr
+            lsr
+            lsr
+            asl
+            tax                      ; X = group * 2
+            asl
+            asl
+            clc
+            adc    #8                ; group's end row
+            cmp    #200
+            bcc    :clEnd
+            lda    #200
+:clEnd      sta    _clEnd
+            lda    GrpL,x            ; union with last frame's span
+            cmp    LastGrpL,x
+            bcc    :clL
+            lda    LastGrpL,x
+:clL        lsr
+            sta    _spL
+            lda    GrpR,x
+            cmp    LastGrpR,x
+            bcs    :clR
+            lda    LastGrpR,x
+:clR        inc
+            lsr
+            sta    _spR
+            lda    _clEnd
+            sec
+            sbc    _clRow
+            tay
+            lda    _clRow
+            jsr    TSBSpan
+            lda    _clEnd
+            sta    _clRow
+            bra    :clGrp
+:clFull     lda    _bandEnd
+            jsr    TSBRows
+            lda    #1
+            sta    GndValid
+:clSave     lda    Coordonnee_X
+            sta    LastCamX
+            lda    Ligne_Damier
+            sta    LastLigne
+            lda    BackdropOfs
+            sta    LastBdOfs
+            ldx    #GRP_N*2-2
+:clCopy     lda    GrpL,x
+            sta    LastGrpL,x
+            lda    GrpR,x
+            sta    LastGrpR,x
+            dex
+            dex
+            bpl    :clCopy
+            rts
+
 ClearSpan
             ldx    #StzChain
             bra    SpanRun
@@ -3044,6 +3209,7 @@ InitLevel
             stz    EsetOff          ; default enemy set unless the level has one
             stz    SsetOff          ; ...and default scenery set
             stz    BdSetOff         ; no backdrops of its own
+            stz    GndValid         ; first frame copies the ground in full
             stz    BackdropOfs      ; FTA's mountains
             lda    #DEFAULT_SPEED
             sta    ScrollSpeed
@@ -5548,29 +5714,37 @@ Print_Shape
             cpx    DirtyTop        ; track the highest row drawn this frame
             bcs    :dtOk
             stx    DirtyTop
-:dtOk       cpx    MtnTop          ; sprite reaches into the sky band?
-            bcs    :skyOk
-            lda    _Colonne_Shape  ; widen the sky span to its columns
+:dtOk       lda    _Colonne_Shape  ; its columns [_mgL, _mgR), 0-128
             bpl    :slPos
             lda    #0
-:slPos      cmp    SkyL
-            bcs    :slOk
-            sta    SkyL
-:slOk       ldy    _Nbr_Shape
+:slPos      sta    _mgL
+            ldy    _Nbr_Shape
             lda    Shape_Largeur,y
             and    #$00FF
             bne    :swOk
             lda    #8
 :swOk       clc
             adc    _Colonne_Shape  ; right edge (exclusive)
-            bmi    :skyOk
-            cmp    #128
+            bpl    :srPos
+            lda    #0
+:srPos      cmp    #128
             bcc    :srOk
             lda    #128
-:srOk       cmp    SkyR
+:srOk       sta    _mgR
+            cpx    MtnTop          ; sprite reaches into the sky band?
+            bcs    :skyOk
+            lda    _mgL            ; widen the sky span to its columns
+            cmp    SkyL
+            bcs    :slOk
+            sta    SkyL
+:slOk       lda    _mgR
+            cmp    SkyR
             bcc    :skyOk
             sta    SkyR
-:skyOk
+:skyOk      txa                     ; and its row groups (CopyLower)
+            ldy    _shpHt
+            jsr    MarkGrp
+            ldx    _screenRow
             lda    _Nbr_Shape      ; A = shape number
             ldy    _Colonne_Shape  ; Y = column (byte offset)
             jsr    Draw_Shape

@@ -4,10 +4,10 @@
 -- line per snapshot, the object table that snapshot shows.
 --
 -- Frame sync: the game draws with SHR shadowing inhibited ($E1C035 & $1C),
--- so the display always shows the PREVIOUS game frame. While inhibited
--- during step k we record the state; the snapshot of state k is taken while
--- inhibited during step k+1, when the display shows exactly what was drawn
--- from state k.
+-- so the display always shows the PREVIOUS game frame. A write tap on
+-- AnimClock (incremented once per frame, after drawing, before WaitVBL and
+-- the copy) runs onFrame for every game frame: it records that frame's
+-- state, and a snapshot taken then shows exactly the frame before it.
 --
 -- Env: PROBE_SYMS  "Name=HEX,..." segment offsets (tools/syms.py)
 --      PROBE_STEPS "4,8,12"       LevelStep values to capture
@@ -60,6 +60,8 @@ local sp, base
 local nextSearch = 30
 local shot, nshot = {}, 0
 local prevDrawn, nframes = nil, 0
+local frameTap, onFrame = nil, nil
+local started = false             -- a frame past step 0 seen (loops go back to 0)
 local trace = os.getenv("PROBE_TRACE") == "1"
 local maxFrames = tonumber(os.getenv("PROBE_FRAMES") or "")
 
@@ -134,114 +136,14 @@ local function finish(msg)
   manager.machine:exit()
 end
 
-sub = emu.add_machine_frame_notifier(function()
-  local now = manager.machine.time.seconds
-  if now > timeout then
-    manager.machine.video:snapshot()   -- show what was on screen
-    -- Crash diagnostics (all plain RAM: no I/O reads)
-    local cpu = manager.machine.devices[":maincpu"]
-    local s = cpu.state["S"] and cpu.state["S"].value or 0
-    local t = {}
-    for i = 1, 24 do t[#t + 1] = string.format("%02X", sp:read_u8((s + i) & 0xFFFF)) end
-    print(string.format("PROBE CPU PC=%06X S=%04X stack: %s",
-      cpu.state["PC"] and cpu.state["PC"].value or 0, s, table.concat(t, " ")))
-    for sh = 24, 100, 1 do
-      local a = 0x44F100 + sh * 4
-      if sp:read_u8(a) ~= 0x5C or sp:read_u8(a + 3) < 0x49 or sp:read_u8(a + 3) > 0x50 then
-        print(string.format("PROBE TABLE_ROUT[%d] at %06X looks bad: %02X %02X %02X %02X",
-          sh, a, sp:read_u8(a), sp:read_u8(a + 1), sp:read_u8(a + 2), sp:read_u8(a + 3)))
-      end
-    end
-    -- PROBE_ROUT="lo-hi": print where those TABLE_ROUT entries jump
-    local rl, rh = string.match(os.getenv("PROBE_ROUT") or "", "(%d+)-(%d+)")
-    if rl then
-      local t = {}
-      for sh = tonumber(rl), tonumber(rh) do
-        local a = 0x44F100 + sh * 4
-        t[#t + 1] = string.format("%d:%02X%02X%02X", sh, sp:read_u8(a + 3),
-          sp:read_u8(a + 2), sp:read_u8(a + 1))
-      end
-      print("PROBE ROUT " .. table.concat(t, " "))
-    end
-    -- Print_Shape working variables at the moment it stopped
-    if base then
-      local names = { "_Nbr_Shape", "_Colonne_Shape", "_screenRow", "_Exploreur",
-                      "_Profondeur", "_siFlags", "_plTmp" }
-      local v = {}
-      for _, n in ipairs(names) do
-        if syms[n] then v[#v + 1] = string.format("%s=%04X", n, w(n)) end
-      end
-      if syms._dsJSL then
-        v[#v + 1] = string.format("JSL target=%02X%02X%02X", sp:read_u8(base + syms._dsJSL + 3),
-          sp:read_u8(base + syms._dsJSL + 2), sp:read_u8(base + syms._dsJSL + 1))
-      end
-      print("PROBE vars " .. table.concat(v, " "))
-    end
-    -- Old program stack (S was $17F8 at the BRK): bank 0 RAM, safe to read
-    local st = {}
-    for i = 0x17F9, 0x1818 do st[#st + 1] = string.format("%02X", sp:read_u8(i)) end
-    print("PROBE stack $17F9: " .. table.concat(st, " "))
-    if base and syms.Shape_Largeur then
-      local wl = {}
-      for sh = 24, 100 do wl[#wl + 1] = sp:read_u8(base + syms.Shape_Largeur + sh) end
-      print("PROBE Shape_Largeur[24..100]: " .. table.concat(wl, ","))
-    end
-    return finish(string.format("PROBE TIMEOUT at %.0fs: base=%s, %d/%d snapshots, last step=%s",
-      now, base and string.format("$%06X", base) or "not found", nshot, #steps,
-      base and tostring(w("LevelStep")) or "?"))
-  end
-  sp = sp or manager.machine.devices[":maincpu"].spaces["program"]
-  if not base then
-    if now < nextSearch then return end
-    local a = find()
-    if not a then nextSearch = now + 2; return end
-    base = a - syms.Decalage_Y
-    local h = {}
-    for i = 0, 447 do h[#h + 1] = sp:read_u8(base + syms.Shape_Hauteur + i) end
-    log:write('{"type":"meta","shape_hauteur":[' .. table.concat(h, ",") .. "]}\n")
-    print(string.format("PROBE segment base $%06X", base))
-    -- PROBE_WATCHABS="lo-hi" (absolute hex addresses): log the PC of every
-    -- write there once the level is running (LevelStep > 0)
-    local al, ah = string.match(os.getenv("PROBE_WATCHABS") or "", "(%x+)-(%x+)")
-    if al then
-      local cpu = manager.machine.devices[":maincpu"]
-      local seen = {}
-      watchAbs = sp:install_write_tap(tonumber(al, 16), tonumber(ah, 16), "probewatchabs",
-        function(offset, data, mask)
-          if sp:read_u16(base + syms.LevelStep) == 0 then return end
-          local pc = cpu.state["PC"].value
-          local key = string.format("%06X", pc)
-          if not seen[key] then
-            seen[key] = true
-            print(string.format("PROBE abs write @%06X data=%04X by PC=%06X (seg+%04X) step=%d",
-              offset, data, pc, (pc - base) & 0xFFFF, sp:read_u16(base + syms.LevelStep)))
-          end
-        end)
-    end
-    -- PROBE_WATCH="lo-hi" (offsets from ObjArray, hex): log the PC of every
-    -- write into that range (debug aid for memory corruption)
-    local wl, wh = string.match(os.getenv("PROBE_WATCH") or "", "(%x+)-(%x+)")
-    if wl then
-      local a0 = base + syms.ObjArray + tonumber(wl, 16)
-      local a1 = base + syms.ObjArray + tonumber(wh, 16)
-      local cpu = manager.machine.devices[":maincpu"]
-      local seen = {}
-      watchTap = sp:install_write_tap(a0, a1, "probewatch", function(offset, data, mask)
-        local pc = cpu.state["PC"].value
-        local key = string.format("%06X", pc)
-        if not seen[key] then
-          seen[key] = true
-          print(string.format("PROBE write @%06X (ObjArray+%X) data=%04X by PC=%06X (seg+%04X) step=%d",
-            offset, offset - base - syms.ObjArray, data, pc, (pc - base) & 0xFFFF, w("LevelStep")))
-        end
-      end)
-    end
-  end
-  local drawing = (sp:read_u8(0xE1C035) & 0x1C) ~= 0
-  local starting = drawing and not wasDrawing   -- a new frame began drawing
-  wasDrawing = drawing
-  if not drawing then return end
-  local st = state()
+-- One game frame, called from the AnimClock tap: the game has just drawn
+-- frame st (shadowing still inhibited, so the display memory holds exactly
+-- the frame before it, prevDrawn, until this one is copied after WaitVBL).
+-- Snapshots taken here show prevDrawn. (Sampling the shadow register once
+-- per video frame misses frames that take a single VBL, and a snapshot
+-- taken at the video frame's end can catch the next frame's copy.)
+onFrame = function(st)
+  local starting = true
   local k = st.step
   -- PROBE_RAW=N: print raw scenery slots (0-7) + Z for each frame up to step N
   if os.getenv("PROBE_RAW") and k <= tonumber(os.getenv("PROBE_RAW")) and k ~= lastRaw then
@@ -330,9 +232,12 @@ sub = emu.add_machine_frame_notifier(function()
   -- A new game frame started drawing: the display now shows prevDrawn,
   -- the state the previous frame was drawn from.
   if starting and prevDrawn then
-    nframes = nframes + 1
-    if trace then
-      log:write(string.format('{"type":"frame","n":%d,%s}\n', nframes, prevDrawn.json))
+    if prevDrawn.step > 0 then started = true end
+    if started then                            -- (not frames before the level starts)
+      nframes = nframes + 1
+      if trace then
+        log:write(string.format('{"type":"frame","n":%d,%s}\n', nframes, prevDrawn.json))
+      end
     end
     -- Screenshot every requested step this frame has reached (steps can
     -- advance by more than 1 per frame at higher speeds)
@@ -362,4 +267,120 @@ sub = emu.add_machine_frame_notifier(function()
     end
   end
   prevDrawn = st
+end
+
+sub = emu.add_machine_frame_notifier(function()
+  local now = manager.machine.time.seconds
+  if now > timeout then
+    manager.machine.video:snapshot()   -- show what was on screen
+    -- Crash diagnostics (all plain RAM: no I/O reads)
+    local cpu = manager.machine.devices[":maincpu"]
+    local s = cpu.state["S"] and cpu.state["S"].value or 0
+    local t = {}
+    for i = 1, 24 do t[#t + 1] = string.format("%02X", sp:read_u8((s + i) & 0xFFFF)) end
+    print(string.format("PROBE CPU PC=%06X S=%04X stack: %s",
+      cpu.state["PC"] and cpu.state["PC"].value or 0, s, table.concat(t, " ")))
+    for sh = 24, 100, 1 do
+      local a = 0x44F100 + sh * 4
+      if sp:read_u8(a) ~= 0x5C or sp:read_u8(a + 3) < 0x49 or sp:read_u8(a + 3) > 0x50 then
+        print(string.format("PROBE TABLE_ROUT[%d] at %06X looks bad: %02X %02X %02X %02X",
+          sh, a, sp:read_u8(a), sp:read_u8(a + 1), sp:read_u8(a + 2), sp:read_u8(a + 3)))
+      end
+    end
+    -- PROBE_ROUT="lo-hi": print where those TABLE_ROUT entries jump
+    local rl, rh = string.match(os.getenv("PROBE_ROUT") or "", "(%d+)-(%d+)")
+    if rl then
+      local t = {}
+      for sh = tonumber(rl), tonumber(rh) do
+        local a = 0x44F100 + sh * 4
+        t[#t + 1] = string.format("%d:%02X%02X%02X", sh, sp:read_u8(a + 3),
+          sp:read_u8(a + 2), sp:read_u8(a + 1))
+      end
+      print("PROBE ROUT " .. table.concat(t, " "))
+    end
+    -- Print_Shape working variables at the moment it stopped
+    if base then
+      local names = { "_Nbr_Shape", "_Colonne_Shape", "_screenRow", "_Exploreur",
+                      "_Profondeur", "_siFlags", "_plTmp" }
+      local v = {}
+      for _, n in ipairs(names) do
+        if syms[n] then v[#v + 1] = string.format("%s=%04X", n, w(n)) end
+      end
+      if syms._dsJSL then
+        v[#v + 1] = string.format("JSL target=%02X%02X%02X", sp:read_u8(base + syms._dsJSL + 3),
+          sp:read_u8(base + syms._dsJSL + 2), sp:read_u8(base + syms._dsJSL + 1))
+      end
+      print("PROBE vars " .. table.concat(v, " "))
+    end
+    -- Old program stack (S was $17F8 at the BRK): bank 0 RAM, safe to read
+    local st = {}
+    for i = 0x17F9, 0x1818 do st[#st + 1] = string.format("%02X", sp:read_u8(i)) end
+    print("PROBE stack $17F9: " .. table.concat(st, " "))
+    if base and syms.Shape_Largeur then
+      local wl = {}
+      for sh = 24, 100 do wl[#wl + 1] = sp:read_u8(base + syms.Shape_Largeur + sh) end
+      print("PROBE Shape_Largeur[24..100]: " .. table.concat(wl, ","))
+    end
+    return finish(string.format("PROBE TIMEOUT at %.0fs: base=%s, %d/%d snapshots, last step=%s",
+      now, base and string.format("$%06X", base) or "not found", nshot, #steps,
+      base and tostring(w("LevelStep")) or "?"))
+  end
+  sp = sp or manager.machine.devices[":maincpu"].spaces["program"]
+  if not base then
+    if now < nextSearch then return end
+    local a = find()
+    if not a then nextSearch = now + 2; return end
+    base = a - syms.Decalage_Y
+    local h = {}
+    for i = 0, 447 do h[#h + 1] = sp:read_u8(base + syms.Shape_Hauteur + i) end
+    log:write('{"type":"meta","shape_hauteur":[' .. table.concat(h, ",") .. "]}\n")
+    print(string.format("PROBE segment base $%06X", base))
+    -- Game frames: the game increments AnimClock once per frame, after
+    -- drawing it and before WaitVBL and the copy to the display, so the
+    -- state then is the state the frame was drawn from. (A light frame
+    -- takes a single VBL: sampling the shadow register once per video
+    -- frame can miss every frame, and taps on that I/O register are not
+    -- reliable.)
+    local ac = base + syms.AnimClock
+    frameTap = sp:install_write_tap(ac, ac, "probeframe", function()
+      onFrame(state())
+    end)
+    -- PROBE_WATCHABS="lo-hi" (absolute hex addresses): log the PC of every
+    -- write there once the level is running (LevelStep > 0)
+    local al, ah = string.match(os.getenv("PROBE_WATCHABS") or "", "(%x+)-(%x+)")
+    if al then
+      local cpu = manager.machine.devices[":maincpu"]
+      local seen = {}
+      watchAbs = sp:install_write_tap(tonumber(al, 16), tonumber(ah, 16), "probewatchabs",
+        function(offset, data, mask)
+          if sp:read_u16(base + syms.LevelStep) == 0 then return end
+          local pc = cpu.state["PC"].value
+          local key = string.format("%06X", pc)
+          if not seen[key] then
+            seen[key] = true
+            print(string.format("PROBE abs write @%06X data=%04X by PC=%06X (seg+%04X) step=%d",
+              offset, data, pc, (pc - base) & 0xFFFF, sp:read_u16(base + syms.LevelStep)))
+          end
+        end)
+    end
+    -- PROBE_WATCH="lo-hi" (offsets from ObjArray, hex): log the PC of every
+    -- write into that range (debug aid for memory corruption)
+    local wl, wh = string.match(os.getenv("PROBE_WATCH") or "", "(%x+)-(%x+)")
+    if wl then
+      local a0 = base + syms.ObjArray + tonumber(wl, 16)
+      local a1 = base + syms.ObjArray + tonumber(wh, 16)
+      local cpu = manager.machine.devices[":maincpu"]
+      local seen = {}
+      watchTap = sp:install_write_tap(a0, a1, "probewatch", function(offset, data, mask)
+        local pc = cpu.state["PC"].value
+        local key = string.format("%06X", pc)
+        if not seen[key] then
+          seen[key] = true
+          print(string.format("PROBE write @%06X (ObjArray+%X) data=%04X by PC=%06X (seg+%04X) step=%d",
+            offset, offset - base - syms.ObjArray, data, pc, (pc - base) & 0xFFFF, w("LevelStep")))
+        end
+      end)
+    end
+  end
+  -- (each game frame is handled by onFrame, from the AnimClock tap)
 end)

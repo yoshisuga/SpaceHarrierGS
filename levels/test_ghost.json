@@ -1,0 +1,21 @@
+{
+  "name": "Still-ground copy: the camera turns, then stops while the Harrier keeps moving (only drawn-over columns are copied); nothing may stay behind",
+  "theme": 0,
+  "speed": 16,
+  "banner": false,
+  "check_ghost": true,
+  "probe_steps": [31, 41, 51, 61, 71],
+  "probe_frames": 80,
+  "probe_invincible": true,
+  "probe_harrier": [{ "step": 0, "col": 20, "row": 100,
+    "why": "off centre: the camera turns, so every row is copied with the Harrier here" },
+    { "step": 30, "col": 76, "row": 100,
+      "why": "cols 36-91 give no lateral scroll and rows 64-127 keep the horizon at 138: from here only drawn-over columns are copied, and the old place must still be cleared" },
+    { "step": 40, "col": 76, "row": 70, "why": "up" },
+    { "step": 50, "col": 50, "row": 120, "why": "down-left, over the checkerboard" },
+    { "step": 60, "col": 60, "row": 64, "why": "up into the mountains" },
+    { "step": 70, "col": 44, "row": 110 }],
+  "events": [
+    { "dist": 200, "op": "end" }
+  ]
+}

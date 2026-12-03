@@ -79,8 +79,9 @@ every pixel of each cell with `_txCol` instead (0 = sky).
 The play area is redrawn every frame, so text in it has to be drawn every
 frame too, after `Print_Shape` and the Harrier and before `WaitVBL`. Its
 rows must also be marked for copying to the screen: lower `DirtyTop` to the
-text's top row and widen `SkyL` / `SkyR` to its columns, the way
-`UpdateText` does.
+text's top row, widen `SkyL` / `SkyR` to its columns and mark its
+rectangle with `MarkGrp` (for still ground, docs/graphics-engine.md), the
+way `UpdateText` does.
 
 **Messages:** `LevelText` (TEXT event, opcode 10) fills one of
 `MSG_MAX` (4) entries: `MsgTimer` (frames left; `$FFFF` = stays), `MsgOff`
