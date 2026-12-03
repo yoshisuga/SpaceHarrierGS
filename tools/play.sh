@@ -6,7 +6,8 @@
 # Like tools/leveltest.sh up to the disk: rebuilds the game if sprites
 # changed (run ./build.sh yourself after engine changes), compiles the
 # level onto a copy of SpaceHarrier.2mg as LEVELS/L1.LVL, and makes
-# test/test.hdv (System 6 that boots straight into the game). No MAME
+# test/test.hdv (System 6 that boots straight into the game), with
+# music/MUSIC.NTP if there is one. No MAME
 # run, no checks. Then boot it with the command it prints.
 set -e
 cd "$(dirname "$0")/.."
@@ -25,6 +26,12 @@ cp build/LT.LVL "build/lt/L1.LVL#060000"
 ./cadius CREATEFOLDER "$DISK" /s/LEVELS >/dev/null 2>&1 || true
 ./cadius DELETEFILE "$DISK" /s/LEVELS/L1.LVL >/dev/null 2>&1 || true
 ./cadius ADDFILE "$DISK" /s/LEVELS "$ROOT/build/lt/L1.LVL#060000" >/dev/null
+if [ -f music/MUSIC.NTP ]; then          # the game's song (docs/music.md)
+    cp music/MUSIC.NTP "build/lt/MUSIC.NTP#060000"
+    ./cadius DELETEFILE "$DISK" /s/MUSIC.NTP >/dev/null 2>&1 || true
+    ./cadius ADDFILE "$DISK" /s "$ROOT/build/lt/MUSIC.NTP#060000" >/dev/null
+    echo "with music/MUSIC.NTP"
+fi
 MAME_NO_RUN=1 tools/mame_snap.sh 0 "$DISK"
 echo "test/test.hdv now boots $LEVEL. In ~/Code/personal/mame:"
 echo "./appulator apple2gs -window -nomaximize -nodebug -ramsize 8M -sl7 cffa2 -hard1 $ROOT/test/test.hdv"
