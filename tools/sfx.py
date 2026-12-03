@@ -25,7 +25,10 @@ copies 256 bytes at a time from the sample into a 512-byte buffer in sound
 RAM and stops when its pointer passes the end. Each sound is followed by
 PAD bytes of silence: the length includes 512 of them (so the stop doesn't
 cut the last of the sound) and 256 more are there for the last copy.
-The file must stay under 64 KB: the game loads it into one bank.
+The game loads the file at the start of bank $58 (SFX_BASE), and the
+player copies with a 16-bit index inside one bank, so no sound may cross a
+64 KB boundary of the file: a sound that would is moved to the next bank
+(the gap is unused). The file may use up to BANKS banks.
 """
 import argparse
 import math
@@ -35,7 +38,7 @@ import sys
 import wave
 
 # Sound IDs (App.Main.s SFX_* equates use the same order)
-NAMES = ["ready", "shot", "explode", "hit", "scream"]
+NAMES = ["ready", "shot", "explode", "hit", "scream", "deflect"]
 
 SCAN = 894886 / 34          # DOC scan rate with all 32 oscillators on (Hz)
 FREQ = 256                  # DOC frequency register: SCAN * FREQ / 512 Hz
@@ -43,7 +46,9 @@ RATE = SCAN * FREQ / 512    # = SCAN / 2, about 13160 Hz
 PAD = 768                   # silence after each sound
 PAD_IN_LEN = 512
 MAGIC = b"SFX1"
-MAX_FILE = 0x10000
+BANKS = 3                   # App.Main.s SFX_BANKS
+BANK = 0x10000
+MAX_FILE = BANKS * BANK
 
 
 def read_wav(path):
@@ -105,15 +110,24 @@ def build(src_dir, out):
         if not d:
             table.append((0, 0))
             continue
-        table.append((head + len(data), len(d) + PAD_IN_LEN))
+        size = len(d) + PAD             # bytes the player may read
+        if size > BANK - head:
+            raise SystemExit(f"{name}.wav is {len(d) / RATE:.1f} s; one sound can be at most "
+                             f"{(BANK - head - PAD) / RATE:.1f} s")
+        off = head + len(data)
+        if off // BANK != (off + size - 1) // BANK:     # would cross a bank: next bank
+            gap = BANK - off % BANK
+            data += bytes([128]) * gap
+            off += gap
+        table.append((off, len(d) + PAD_IN_LEN))
         data += d + bytes([128]) * PAD
     blob = MAGIC + struct.pack("<H", len(NAMES))
     for off, ln in table:
         blob += struct.pack("<IIH", off, ln, FREQ if ln else 0)
     blob += data
-    if len(blob) >= MAX_FILE:
-        raise SystemExit(f"SFX.BIN would be {len(blob)} bytes; the limit is {MAX_FILE - 1} "
-                         f"(about {(MAX_FILE - head) / RATE:.1f} s of sound in all)")
+    if len(blob) > MAX_FILE:
+        raise SystemExit(f"SFX.BIN would be {len(blob)} bytes; the limit is {MAX_FILE} "
+                         f"({BANKS} banks, about {MAX_FILE / RATE:.0f} s of sound in all)")
     with open(out, "wb") as fh:
         fh.write(blob)
     for name in NAMES:

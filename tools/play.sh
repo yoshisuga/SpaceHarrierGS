@@ -26,13 +26,13 @@ cp build/LT.LVL "build/lt/L1.LVL#060000"
 ./cadius CREATEFOLDER "$DISK" /s/LEVELS >/dev/null 2>&1 || true
 ./cadius DELETEFILE "$DISK" /s/LEVELS/L1.LVL >/dev/null 2>&1 || true
 ./cadius ADDFILE "$DISK" /s/LEVELS "$ROOT/build/lt/L1.LVL#060000" >/dev/null
-if [ -f music/MUSIC.NTP ]; then          # the game's song (docs/music.md)
+if [ -z "$NO_EXTRAS" ] && [ -f music/MUSIC.NTP ]; then          # the game's song (docs/music.md)
     cp music/MUSIC.NTP "build/lt/MUSIC.NTP#060000"
     ./cadius DELETEFILE "$DISK" /s/MUSIC.NTP >/dev/null 2>&1 || true
     ./cadius ADDFILE "$DISK" /s "$ROOT/build/lt/MUSIC.NTP#060000" >/dev/null
     echo "with music/MUSIC.NTP"
 fi
-if ls sfx/*.wav >/dev/null 2>&1; then    # sound effects (docs/sound.md)
+if [ -z "$NO_EXTRAS" ] && ls sfx/*.wav >/dev/null 2>&1; then    # sound effects (docs/sound.md)
     python3 tools/sfx.py build sfx -o "build/lt/SFX.BIN#060000" >/dev/null
     ./cadius DELETEFILE "$DISK" /s/SFX.BIN >/dev/null 2>&1 || true
     ./cadius ADDFILE "$DISK" /s "$ROOT/build/lt/SFX.BIN#060000" >/dev/null

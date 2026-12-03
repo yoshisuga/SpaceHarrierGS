@@ -14,10 +14,12 @@ Put WAVs in `sfx/`, named after the sound they replace:
 | 2 | `explode.wav` | not hooked up yet |
 | 3 | `hit.wav` | not hooked up yet |
 | 4 | `scream.wav` | not hooked up yet |
+| 5 | `deflect.wav` | a shot glances off something that can't be hurt (towers and other indestructible scenery, the dragon's body, a shielded enemy) |
 
 `./build.sh` and `tools/play.sh` pack them into `/s/SFX.BIN` with
 `tools/sfx.py` whenever `sfx/` has WAVs. `sfx/` is in `.gitignore`, like
-`music/`: the sounds stay on your own disks.
+`music/`: the sounds stay on your own disks, and `NO_EXTRAS=1` (for
+`build.sh` and `tools/play.sh`) leaves both out.
 
 ```
 python3 tools/sfx.py build sfx -o build/SFX.BIN    # what build.sh runs
@@ -30,7 +32,8 @@ Any PCM WAV works (8 or 16 bits, mono or stereo, any rate). Each becomes
 8-bit mono at about 13160 Hz (half the sound chip's scan rate, so the
 chip's frequency register is a round 256), trimmed of silence and
 normalised. Byte 0 stops an Ensoniq oscillator, so samples run 1-255.
-The whole file must stay under 64 KB, about 4.9 s of sound in all.
+The whole file can use 3 banks (192 KB, about 14 s of sound in all); one
+sound can be up to about 4.9 s.
 
 ## SFX.BIN
 
@@ -41,13 +44,20 @@ them counted in its length: the player stops a stream when its read
 pointer passes the end, while the last 512 bytes are still in the buffer,
 and its last copy reads 256 bytes past that.
 
+The player copies with a 16-bit index inside one bank, so no sound (with
+its padding) may cross a 64 KB boundary of the file. The game loads the
+file at the start of a bank, so file boundaries are memory boundaries;
+`tools/sfx.py` moves a sound that would cross one to the next bank and
+leaves the gap unused. `sfx.py list` shows each sound's offset.
+
 ## In the game
 
-- `LoadSfx` (after `LoadMusic`) reads `SFX.BIN` into a locked handle that
-  stays in one bank and out of banks `$00`/`$01`/`$E0`/`$E1` (`$C018`:
-  the game draws its screen in bank `$01`, and a handle there got its
-  sound overwritten from `$2000` up). It checks the magic and keeps the
-  count. `SfxOn` says whether it loaded.
+- `LoadSfx` (after `LoadMusic`) reads `SFX.BIN` to `SFX_BASE` =
+  `$580000` (banks `$58`-`$5A`, free on an 8 MB machine), into a locked
+  handle at that address (`$C002`), checks the magic and keeps the count.
+  `SfxOn` says whether it loaded. (A handle placed anywhere once landed in
+  bank `$01` at `$0800`, where the game's screen drawing overwrote the
+  sound from `$2000` up.)
 - `PlaySfx` (A = ID, `SFX_*` equates) fills `_sfxReq` and calls
   `NTPstreamsound`. It sets its own data bank, so it can be called from
   anywhere. It does nothing without `SFX.BIN`, without the sound, or
@@ -61,4 +71,5 @@ and its last copy reads 256 bytes past that.
 
 Tested in MAME by recording the audio (`-wavwrite`): a test sound of ten
 0.1 s segments alternating 2 kHz and 3.2 kHz plays all ten at the right
-length and pitch over the music, then stops.
+length and pitch over the music, then stops, also from bank 2 of a
+185 KB `SFX.BIN`.

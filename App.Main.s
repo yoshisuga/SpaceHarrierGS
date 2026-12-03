@@ -2363,6 +2363,7 @@ InitObjects
             sta    ScriptPtr
             FIN                     ; DEMO_MODE
             jsr    InitLevel        ; scenery now comes from the level file
+            jsr    StartMusic       ; the song starts with the level
             lda    #SFX_READY
             jsr    PlaySfx
             rts
@@ -3018,9 +3019,14 @@ CheckCollisions
             ply
             and    SlotIndestr
             beq    :colKill
-            cpy    #ENEMY_START*OBJ_SIZE
-            bcc    :colStop         ; scenery: the bullet just stops
-            ; Enemy: the shot glances off, away from the target's centre
+            ; Scenery or enemy: the shot glances off, away from the
+            ; target's centre, and climbs off screen hitting nothing more
+            phx
+            phy
+            lda    #SFX_DEFLECT
+            jsr    PlaySfx
+            ply
+            plx
             lda    ObjArray+S_Coor_Hori,x
             sec
             sbc    ObjArray+S_Coor_Hori,y
@@ -3037,9 +3043,6 @@ CheckCollisions
             tay
             pla
             sta    PBulDefl,y
-            BRL    :colNextB
-:colStop    lda    #$FFFF
-            sta    ObjArray+S_Profondeur,x   ; kill bullet
             BRL    :colNextB
 :colKill    lda    #$FFFF
             sta    ObjArray+S_Profondeur,x   ; kill bullet
@@ -7077,11 +7080,8 @@ LoadMusic   stz    MusicOn
             jsl    NinjaTrackerPlus   ; NTPprepare
             rep    #$30
             bcs    :lmDispose
-            lda    #0                 ; loop the song
-            jsl    NinjaTrackerPlus+3 ; NTPplay
-            rep    #$30
-            lda    #1
-            sta    MusicOn
+            lda    #1                 ; prepared; StartMusic plays it when
+            sta    MusicOn            ; the level starts
             rts
 :lmFree     _CloseGS _clRec
 :lmDispose  lda    MusicHandle+2
@@ -7093,17 +7093,30 @@ LoadMusic   stz    MusicOn
 :lmClose    _CloseGS _clRec
             rts
 
+; StartMusic — start the prepared song, looping (once; the level start)
+StartMusic  lda    MusicOn
+            beq    :stDone
+            lda    MusicPlaying
+            bne    :stDone
+            lda    #0                 ; loop the song
+            jsl    NinjaTrackerPlus+3 ; NTPplay
+            rep    #$30
+            lda    #1
+            sta    MusicPlaying
+:stDone     rts
+
 ; StopMusic — stop the song, silence its oscillators, restore the interrupt
 StopMusic   lda    MusicOn
             beq    :smDone
             jsl    NinjaTrackerPlus+6 ; NTPstop
             rep    #$30
             stz    MusicOn
+            stz    MusicPlaying
 :smDone     rts
 
 ; =====================================================================
-; Sound effects (docs/sound.md): SFX.BIN from tools/sfx.py, optional. One
-; bank-safe locked handle; PlaySfx streams a sound through the player's
+; Sound effects (docs/sound.md): SFX.BIN from tools/sfx.py, optional,
+; loaded at SFX_BASE (a locked handle at that address); PlaySfx streams a sound through the player's
 ; NTPstreamsound, so effects need the player's interrupt: a song must be
 ; playing (MusicOn). Oscillator 28 drives the stream, 29/30 play it
 ; (left/right); the stream buffer is sound RAM $FE00-$FFFF.
@@ -7113,7 +7126,10 @@ SFX_SHOT    equ    1
 SFX_EXPLODE equ    2
 SFX_HIT     equ    3
 SFX_SCREAM  equ    4
+SFX_DEFLECT equ    5
 SFX_OSC     equ    28
+SFX_BASE    equ    $580000            ; SFX.BIN: banks $58-$5A (free on 8 MB)
+SFX_BANKS   equ    3                  ; tools/sfx.py BANKS
 SFX_PAGE    equ    $FE
 
 LoadSfx     stz    SfxOn
@@ -7131,18 +7147,20 @@ LoadSfx     stz    SfxOn
             _GetEOFGS _eofRec
             bcc    :lsEof
             brl    :lsClose
-:lsEof      lda    _eofEOFhi          ; must fit one bank
-            beq    :lsSize
+:lsEof      lda    _eofEOFhi          ; at most SFX_BANKS banks
+            cmp    #SFX_BANKS
+            bcc    :lsSize
             brl    :lsClose
 :lsSize     pha                       ; result space
             pha
-            pea    $0000
+            lda    _eofEOFhi
+            pha
             lda    _eofEOF
             pha
             lda    MyUserId
             pha
-            pea    $C018              ; locked + fixed + one bank + not special memory
-            pea    $0000
+            pea    $C002              ; locked + fixed + at this address
+            pea    ^SFX_BASE
             pea    $0000
             _NewHandle
             bcc    :lsMem
@@ -7153,24 +7171,16 @@ LoadSfx     stz    SfxOn
             sta    _sfxH
             pla
             sta    _sfxH+2
-            phd
-            lda    MyDirectPage
-            tcd
-            lda    _sfxH
-            sta    $30
-            lda    _sfxH+2
-            sta    $32
-            ldy    #2
-            lda    [$30],y
+            lda    #SFX_BASE          ; tools/sfx.py keeps each sound inside
+            sta    _rdBuffer          ; one bank of the file, which starts a bank
+            sta    SfxBase
+            lda    #^SFX_BASE
             sta    _rdBuffer+2
             sta    SfxBase+2
-            lda    [$30]
-            sta    _rdBuffer
-            sta    SfxBase
-            pld
             lda    _eofEOF
             sta    _rdReqCount
-            stz    _rdReqCtHi
+            lda    _eofEOFhi
+            sta    _rdReqCtHi
             _ReadGS _rdRec
             bcs    :lsClose
             _CloseGS _clRec
@@ -7289,7 +7299,8 @@ _sfxH       adrl   0
 _pSFX       da     7
             asc    'SFX.BIN'
 
-MusicOn     da     0
+MusicOn     da     0                  ; song loaded and prepared
+MusicPlaying da    0                  ; StartMusic has run
 MusicHandle adrl   0
 _pMUSIC     da     9
             asc    'MUSIC.NTP'

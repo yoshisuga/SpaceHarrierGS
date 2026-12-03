@@ -12,7 +12,7 @@ Put the song at `music/MUSIC.NTP` and run `./build.sh`; it goes on the disk
 as `/s/MUSIC.NTP`. With no file there, `build.sh` removes any old one from the
 disk and the game is silent. `music/` is in `.gitignore`: songs are not part
 of the repo, so a song made from someone else's music stays on your own disks
-(take it out before building a disk for others).
+(`NO_EXTRAS=1 ./build.sh` builds a disk without `music/` and `sfx/`, to share).
 
 Songs come from MOD files through NinjaTracker+'s converter (`ntpconverter`).
 A song must fit the sound chip: its samples share the 64 KB of sound RAM, and
@@ -24,8 +24,10 @@ it uses two oscillators per track (oscillator 31 is the player's timer).
   locked handle from the Memory Manager (outside the game's banks
   `$40`-`$57` and out of banks `$00`/`$01`/`$E0`/`$E1`, where the game
   draws), then `NTPprepare` (X/Y = address, A = 0: two oscillators per
-  track) and `NTPplay` (A = 0: loop). Any failure (no file, no memory, not an
-  NTP file) leaves the game silent. `MusicOn` says whether it started.
+  track). Any failure (no file, no memory, not an NTP file) leaves the game
+  silent. `MusicOn` says whether the song is ready.
+- `StartMusic` (in `InitObjects`, when the level starts, after the 10-15 s
+  of sprite compiling): `NTPplay` (A = 0: loop), once (`MusicPlaying`).
 - `StopMusic` (in `DoQuit`): `NTPstop` silences the song and restores the
   sound interrupt before quitting.
 - Every player call is a `JSL` into the jump table at `NinjaTrackerPlus`

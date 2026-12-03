@@ -339,8 +339,8 @@ hitbox.
   The body is solid, and shots that hit it are **deflected**: they glance
   off sideways (away from the segment's centre) and climb until they leave
   the screen, hitting nothing else. The same happens to any enemy that
-  can't be hurt right now (a shielded trident). Indestructible scenery
-  still just stops the shot.
+  can't be hurt right now (a shielded trident), and to indestructible
+  scenery (towers, an `"indestructible"` place).
 - Before frame 0 a **looping** path wraps around, so the body follows where
   the dragon was on its previous lap; a **non-looping** path extends
   backward along its first leg, so the dragon arrives already stretched
@@ -430,8 +430,9 @@ bullet's depth is within 1 of the target's and their sprites overlap
 horizontally at the target's depth: `|dx| * Decalage_Y[depth] / 16` (the
 on-screen distance between centres, in bytes) is less than half the sum of
 the two sprite widths. Altitude must be within 24 units unless the type is
-`OF_TALL`. An indestructible scenery object stops the bullet and survives; an enemy
-that can't be hurt (dragon body, shield) deflects it.
+`OF_TALL`. An indestructible scenery object, or an enemy that can't be hurt
+(dragon body, shield), deflects the bullet and survives (sound `deflect`,
+docs/sound.md).
 
 ## Binary layout (`.LVL`)
 

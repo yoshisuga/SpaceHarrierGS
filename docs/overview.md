@@ -17,7 +17,8 @@ All code is in `App.Main.s` unless noted. Other docs:
 
 The game claims banks `$40`-`$57` from GS/OS (`ClaimMemory`), so it needs
 RAM through bank `$57` (about 5.6 MB). It is tested with 8 MB, where
-banks `$58`-`$7F` are still free.
+banks `$58`-`$7F` are still free; the optional sound effects use
+`$58`-`$5A` (docs/sound.md).
 
 | Address | Contents |
 |---|---|

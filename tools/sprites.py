@@ -53,7 +53,7 @@ at depth 0 or while open), then one frame per depth, largest first.
                        $80 + n: 4 poses at each of the n nearest depths)
     6  anim speed     (frame clock right-shift: 1 = every 2 frames, ...)
     7  flags          (OF_* bits: 1 solid, 2 shootable, 4 tall, $10 flying,
-                       $20 indestructible: shots stop on it, it never breaks)
+                       $20 indestructible: shots glance off it, it never breaks)
     8  data offset    (word: where the pixel data starts)
    10  reserved word
    12  frame table    (frame count x 3 words: offset into the data, rows,

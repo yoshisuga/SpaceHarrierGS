@@ -47,7 +47,8 @@ fi
 
 # Game music (optional): music/MUSIC.NTP, a NinjaTracker+ song (docs/music.md).
 # Not in the repo; with no file the game is silent.
-if [ -f music/MUSIC.NTP ]; then
+# NO_EXTRAS=1 ./build.sh leaves music/ and sfx/ out (a clean disk to share).
+if [ -z "$NO_EXTRAS" ] && [ -f music/MUSIC.NTP ]; then
     mkdir -p build
     cp music/MUSIC.NTP "build/MUSIC.NTP#060000"
     add "$(pwd)/build/MUSIC.NTP#060000" /s/MUSIC.NTP /s
@@ -57,7 +58,7 @@ fi
 
 # Sound effects (optional): sfx/<name>.wav packed into SFX.BIN by
 # tools/sfx.py (docs/sound.md). Not in the repo; no WAVs, no effects.
-if ls sfx/*.wav >/dev/null 2>&1; then
+if [ -z "$NO_EXTRAS" ] && ls sfx/*.wav >/dev/null 2>&1; then
     mkdir -p build
     python3 tools/sfx.py build sfx -o "build/SFX.BIN#060000"
     add "$(pwd)/build/SFX.BIN#060000" /s/SFX.BIN /s
