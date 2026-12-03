@@ -3054,6 +3054,8 @@ CheckCollisions
             phx
             phy
             jsr    BossHit
+            lda    #SFX_HIT
+            jsr    PlaySfx
             ply
             plx
             lda    #8
@@ -3061,6 +3063,12 @@ CheckCollisions
             bra    :colNextB
 
 :colNormal  ; Convert target to explosion
+            phx
+            phy
+            lda    #SFX_EXPLODE
+            jsr    PlaySfx
+            ply
+            plx
             lda    #EXPLO_NATURE
             sta    ObjArray+S_Nature,y
             lda    #10
@@ -3137,7 +3145,11 @@ Tir_Action
             bcc    :findSlot
 :noFire     rts                      ; all slots full or no fire
 
-:fireOk     stz    ObjArray+S_Profondeur,x ; depth 0 (foreground)
+:fireOk     phx
+            lda    #SFX_SHOT
+            jsr    PlaySfx
+            plx
+            stz    ObjArray+S_Profondeur,x ; depth 0 (foreground)
             txa                       ; not deflected (PBulDefl)
             sec
             sbc    #BULLET_START*OBJ_SIZE
@@ -5734,6 +5746,12 @@ Print_Shape
             lda    Invincible
             bne    :noPlHit          ; invincible → skip death
             ; Player is dead
+            phx
+            phy
+            lda    #SFX_SCREAM
+            jsr    PlaySfx
+            ply
+            plx
             lda    #1
             sta    PlayerDead
             lda    #48
@@ -7215,12 +7233,14 @@ PlaySfx     phb                       ; callers may have another data bank
             jsr    :psGo
             plb
             rts
+:psEarly    rts
 :psGo       ldx    SfxOn
-            beq    :psDone
+            beq    :psEarly
             ldx    MusicOn
-            beq    :psDone
+            beq    :psEarly
             cmp    SfxCount
-            bcs    :psDone
+            bcs    :psEarly
+            sta    _sfxId
             phd
             tax
             lda    MyDirectPage
@@ -7248,8 +7268,9 @@ PlaySfx     phb                       ; callers may have another data bank
             dey
             dey
             ora    [$30],y
-            beq    :psNone
-            lda    [$30],y
+            bne    :psHave
+            brl    :psNone
+:psHave     lda    [$30],y
             sta    _sfxLen
             iny
             iny
@@ -7273,13 +7294,58 @@ PlaySfx     phb                       ; callers may have another data bank
             adc    SfxBase+2
             sta    _sfxPtr+2
             pld
+            ; One sound at a time: a sound still playing is only cut off by
+            ; one of the same or higher priority (SfxPri)
+            pha
+            pha
+            _GetTick
+            pla
+            sta    _sfxNow
+            pla
+            ldx    _sfxId
+            lda    SfxPri,x
+            and    #$00FF
+            sta    _sfxP
+            lda    _sfxNow
+            sec
+            sbc    SfxEndTick
+            bpl    :psFree          ; the last sound has ended
+            lda    _sfxP
+            cmp    SfxCurPri
+            bcc    :psDone2         ; a more important one is playing
+:psFree     lda    _sfxP
+            sta    SfxCurPri
+            lda    _sfxLen          ; ends in about len / 228 ticks
+            xba
+            and    #$00FF           ; len / 256
+            sta    _sfxP
+            lda    _sfxLen
+            lsr
+            lsr
+            lsr
+            xba
+            and    #$00FF           ; + len / 2048
+            clc
+            adc    _sfxP
+            adc    _sfxNow
+            sta    SfxEndTick
             ldx    #_sfxReq
             ldy    #^_sfxReq
             jsl    NinjaTrackerPlus+24 ; NTPstreamsound
             rep    #$30
             rts
 :psNone     pld
-:psDone     rts
+:psDone
+:psDone2    rts
+
+; Priority per sound ID: the level-start voice and the player's death are
+; never cut off by shots; explosions and hits beat shots and deflections
+SfxPri      db     3,1,2,2,3,1      ; ready shot explode hit scream deflect
+_sfxId      da     0
+_sfxNow     da     0
+_sfxP       da     0
+SfxCurPri   da     0
+SfxEndTick  da     0
 
 ; NTPstreamsound request (NTP.Player.s "streamsound")
 _sfxReq

@@ -14,6 +14,7 @@
 # Snapshots land in test/snap/apple2gs/NNNN.png.
 # MAME_LUA=path overrides the autoboot script (tools/leveltest.sh uses it).
 # MAME_NO_RUN=1 only builds test/test.hdv (tools/play.sh uses it).
+# MAME_EXTRA adds MAME options (e.g. "-wavwrite out.wav" to record the sound).
 set -e
 cd "$(dirname "$0")/.."
 ROOT="$(pwd)"
@@ -76,6 +77,6 @@ SNAP_TIMES="$TIMES" ./appulator apple2gs -sl7 cffa2 -hard1 "$OUT/test.hdv" \
     -ramsize 8M -nodebug -nothrottle -video none -sound none -skip_gameinfo \
     -snapshot_directory "$OUT/snap" -nvram_directory "$OUT/nvram" \
     -cfg_directory "$OUT/cfg" \
-    -autoboot_script "${MAME_LUA:-$ROOT/tools/mame_snap.lua}" \
+    -autoboot_script "${MAME_LUA:-$ROOT/tools/mame_snap.lua}" $MAME_EXTRA \
     2>&1 | grep -E 'snapshot|PROBE|rror' || true
 ls "$OUT/snap/apple2gs/"*.png

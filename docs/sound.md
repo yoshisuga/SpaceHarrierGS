@@ -10,10 +10,10 @@ Put WAVs in `sfx/`, named after the sound they replace:
 | ID | File | Played |
 |---|---|---|
 | 0 | `ready.wav` | at level start (`InitObjects`) |
-| 1 | `shot.wav` | not hooked up yet |
-| 2 | `explode.wav` | not hooked up yet |
-| 3 | `hit.wav` | not hooked up yet |
-| 4 | `scream.wav` | not hooked up yet |
+| 1 | `shot.wav` | the Harrier fires (`Tir_Action`) |
+| 2 | `explode.wav` | a shot destroys an enemy or scenery (`CheckCollisions`) |
+| 3 | `hit.wav` | a shot hits the boss's head (it loses health) |
+| 4 | `scream.wav` | the Harrier is hit (not while invincible) |
 | 5 | `deflect.wav` | a shot glances off something that can't be hurt (towers and other indestructible scenery, the dragon's body, a shielded enemy) |
 
 `./build.sh` and `tools/play.sh` pack them into `/s/SFX.BIN` with
@@ -67,9 +67,16 @@ leaves the gap unused. `sfx.py list` shows each sound's offset.
   the next 256 bytes), 29 and 30 play it left and right at full volume.
   The 512-byte stream buffer is sound RAM `$FE00`-`$FFFF`: songs whose
   samples reach that far would collide with it.
-- A new sound replaces the one playing (one stream at a time).
+- One stream at a time, with priorities (`SfxPri`): a sound still playing
+  is cut off only by one of the same or higher priority. `ready` and
+  `scream` are 3, `explode` and `hit` 2, `shot` and `deflect` 1, so shots
+  never cut off the intro voice or an explosion. `PlaySfx` estimates when
+  a sound ends from its length (`SfxEndTick`, in GetTick ticks).
 
 Tested in MAME by recording the audio (`-wavwrite`): a test sound of ten
 0.1 s segments alternating 2 kHz and 3.2 kHz plays all ten at the right
 length and pitch over the music, then stops, also from bank 2 of a
-185 KB `SFX.BIN`.
+185 KB `SFX.BIN`. With distinct test tones per sound, `test_shoot` (run
+with `LT_ADD` for the music and sounds and `MAME_EXTRA="-wavwrite …"`)
+records a shot sound for each fire press, an explosion for each object
+destroyed and the deflect sound off the indestructible tree.
