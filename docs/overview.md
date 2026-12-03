@@ -26,7 +26,7 @@ banks `$58`-`$7F` are still free.
 | `$410000`-`$41FFFF` | FTA shape data: explosion, shots, digits, shadow, `DIVERS`, `SHAPE.RUN` (Harrier) |
 | `$425000`-`$43BFFF` | Dragon `FACE`, `MID`, `BACK` shapes; `SIDEBAR` (`$430000`); enemy bullet shapes (`$432000`) |
 | `$438000` | `LEVEL_BASE`: the level file `LEVELS/L1.LVL` (max 32 KB) |
-| `$440000`, `$450000` | Music files at load time (temporary; overwritten) |
+| `$440000`, `$450000` | FTA's music files at load time (temporary; overwritten; not played) |
 | `$44F100` | `TABLE_ROUT`: JML dispatch table, 448 entries x 4 bytes |
 | `$450000` | `Damier_Rout` / `TSB_Rout`: FTA's compiled checkerboard (no longer called: see `$550000`); `$45FF00` SCB buffer |
 | `$460000` | `Clear_Rout`: compiled screen clear |
@@ -359,5 +359,5 @@ All in `tools/`, Python 3 + Pillow.
 ### Known TODOs
 
 - One level per game (`LEVELS/L1.LVL`); no title screen, score, or game over
-- No sound or music yet
+- No sound effects yet; music is one optional song for the whole game (docs/music.md)
 - Bank `$4A` and some shape numbers are free for new fixed sprites

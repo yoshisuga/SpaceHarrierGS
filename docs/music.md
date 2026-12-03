@@ -1,0 +1,44 @@
+# Music
+
+The game plays one NinjaTracker+ song (`.ntp`), looping, if the disk has one.
+NinjaTracker+ is Jesse Blue's (Ninjaforce) tracker player for the Ensoniq
+sound chip; `NTP.Player.s` is its player source (version 1.4), changed
+only to assemble as a relocatable segment (`rel`, `dsk ntpseg`, and
+`NinjaTrackerPlus ent`) instead of at `$0F0000`.
+
+## Adding a song
+
+Put the song at `music/MUSIC.NTP` and run `./build.sh`; it goes on the disk
+as `/s/MUSIC.NTP`. With no file there, `build.sh` removes any old one from the
+disk and the game is silent. `music/` is in `.gitignore`: songs are not part
+of the repo, so a song made from someone else's music stays on your own disks
+(take it out before building a disk for others).
+
+Songs come from MOD files through NinjaTracker+'s converter (`ntpconverter`).
+A song must fit the sound chip: its samples share the 64 KB of sound RAM, and
+it uses two oscillators per track (oscillator 31 is the player's timer).
+
+## In the game
+
+- `LoadMusic` (after `LoadAssets`): opens `MUSIC.NTP`, reads it whole into a
+  locked handle from the Memory Manager (anywhere, not in the game's banks
+  `$40`-`$57`), then `NTPprepare` (X/Y = address, A = 0: two oscillators per
+  track) and `NTPplay` (A = 0: loop). Any failure (no file, no memory, not an
+  NTP file) leaves the game silent. `MusicOn` says whether it started.
+- `StopMusic` (in `DoQuit`): `NTPstop` silences the song and restores the
+  sound interrupt before quitting.
+- Every player call is a `JSL` into the jump table at `NinjaTrackerPlus`
+  (`+0` prepare, `+3` play, `+6` stop, `+18` get position, `+21` volume,
+  `+24` stream a sound) with 16-bit registers, and the player can return with
+  8-bit ones: a `REP #$30` follows each call.
+
+The player runs from the sound interrupt, a few times per frame. Profiling
+level 1 with a song playing showed no measurable change in frame rate.
+
+## Build notes
+
+With two segments, Merlin names the listings per segment; `build.sh` renames
+the game's to `MAINSEG_Output.txt` (the tools read symbols from it) and drops
+the player's. The GS/OS loader no longer puts the game's segment at the start
+of a bank, so the MAME tools find it by `SegSelf`, a word in the segment that
+holds its own address (relocated by the loader; stale copies don't match).

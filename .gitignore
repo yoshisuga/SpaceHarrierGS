@@ -1,3 +1,6 @@
 test/
 tools/__pycache__/
 build/
+music/*
+!music/README.md
+SpaceHarrier_S0*_Output.txt

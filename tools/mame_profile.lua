@@ -33,8 +33,10 @@ local function find()   -- expansion RAM only (never touch I/O)
         for i = 3, 16 do
           if sp:read_u8(a + i - 1) ~= sig[i] then ok = false; break end
         end
-        -- the code segment starts on a bank: skips stale copies of the table
-        if ok and ((a - syms.Decalage_Y) & 0xFFFF) == 0 then return a end
+        -- the live segment: SegSelf holds its own (relocated) address, which
+        -- stale copies of the file (loader buffers) don't
+        local self = a - syms.Decalage_Y + syms.SegSelf
+        if ok and (sp:read_u32(self) & 0xFFFFFF) == self then return a end
       end
     end
   end

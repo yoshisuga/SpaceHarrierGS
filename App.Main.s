@@ -10,8 +10,11 @@
             use    EDS.GSOS.Macs.s
             use    Util.Macs.s
             use    FTA.Macs.s
+            use    Mem.Macs.s
 
             mx     %00
+
+NinjaTrackerPlus EXT             ; NinjaTracker+ player segment (NTP.Player.s)
 
 ; === Build mode ===
 ; 1 = original demo (random scenery, scripted waves, boss, debug bullets)
@@ -123,6 +126,7 @@ Taille          equ  16
             stal   FONT_BASE         ; no FONT.BIN: DrawText draws nothing
             jsr    LoadAssets
             jsr    FontCheck         ; FONT.BIN there? (text is optional)
+            jsr    LoadMusic         ; MUSIC.NTP there? (music is optional)
 
             sep    #$20
             lda    #$02              ; border 2 = checkerboard gen
@@ -643,7 +647,8 @@ _DrawMan    equ    *-3                ; points to the 3-byte JSL operand
             jmp    :gameloop
 _quit
 
-DoQuit      jsr    SHR_Off
+DoQuit      jsr    StopMusic
+            jsr    SHR_Off
             _MTShutDown
             _QuitGS qtRec
             brk    $00
@@ -7002,6 +7007,103 @@ SHR_Off
             PUT    Checkerboard
 
 ; =====================================================================
+; Music (docs/music.md): MUSIC.NTP, a NinjaTracker+ song, is optional.
+; LoadMusic reads it into a locked handle anywhere in memory and starts it
+; looping; the player runs from the sound chip's interrupt (oscillator 31).
+; Every player call is a JSL with 16-bit registers, and the player can
+; return with 8-bit ones, hence the REP after each.
+; =====================================================================
+LoadMusic   stz    MusicOn
+            lda    #_pMUSIC
+            sta    _opPath
+            lda    #^_pMUSIC
+            sta    _opPath+2
+            _OpenGS _opRec
+            bcc    :lmOpen
+            rts                       ; no MUSIC.NTP: silence
+:lmOpen     lda    _opRefNum
+            sta    _eofRefNum
+            sta    _rdRefNum
+            sta    _clRefNum
+            _GetEOFGS _eofRec
+            bcc    :lmEof
+            brl    :lmClose
+:lmEof      pha                       ; result space
+            pha
+            lda    _eofEOFhi
+            pha
+            lda    _eofEOF
+            pha
+            lda    MyUserId
+            pha
+            pea    $C000              ; locked + fixed
+            pea    $0000
+            pea    $0000              ; anywhere
+            _NewHandle
+            bcc    :lmMem
+            pla
+            pla
+            brl    :lmClose
+:lmMem      pla
+            sta    MusicHandle
+            pla
+            sta    MusicHandle+2
+            phd
+            lda    MyDirectPage
+            tcd
+            lda    MusicHandle        ; dereference
+            sta    $30
+            lda    MusicHandle+2
+            sta    $32
+            ldy    #2
+            lda    [$30],y
+            sta    _rdBuffer+2
+            lda    [$30]
+            sta    _rdBuffer
+            pld
+            lda    _eofEOF
+            sta    _rdReqCount
+            lda    _eofEOFhi
+            sta    _rdReqCtHi
+            _ReadGS _rdRec
+            bcs    :lmFree
+            _CloseGS _clRec
+            ldx    _rdBuffer          ; X/Y = song address
+            ldy    _rdBuffer+2
+            lda    #0                 ; 2 oscillators per track
+            jsl    NinjaTrackerPlus   ; NTPprepare
+            rep    #$30
+            bcs    :lmDispose
+            lda    #0                 ; loop the song
+            jsl    NinjaTrackerPlus+3 ; NTPplay
+            rep    #$30
+            lda    #1
+            sta    MusicOn
+            rts
+:lmFree     _CloseGS _clRec
+:lmDispose  lda    MusicHandle+2
+            pha
+            lda    MusicHandle
+            pha
+            _DisposeHandle
+            rts
+:lmClose    _CloseGS _clRec
+            rts
+
+; StopMusic — stop the song, silence its oscillators, restore the interrupt
+StopMusic   lda    MusicOn
+            beq    :smDone
+            jsl    NinjaTrackerPlus+6 ; NTPstop
+            rep    #$30
+            stz    MusicOn
+:smDone     rts
+
+MusicOn     da     0
+MusicHandle adrl   0
+_pMUSIC     da     9
+            asc    'MUSIC.NTP'
+
+; =====================================================================
 ; GS/OS inline parameter records
 ; =====================================================================
 _opRec
@@ -8027,6 +8129,8 @@ DecZ4
 ; Index by depth (0=near, 15=far). Value = rows below horizon.
 ; =====================================================================
 Decalage_Y  dfb    56,44,34,28,22,18,15,12,10,8,6,5,4,3,2,1
+SegSelf     adrl   SegSelf          ; relocated to its own address: test tools
+                                    ; use it to tell the live segment from copies
 
 ; =====================================================================
 ; Shape_Hauteur — sprite height (rows) indexed by TABLE_ROUT entry

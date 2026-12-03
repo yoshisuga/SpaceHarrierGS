@@ -10,6 +10,10 @@ SRC="$HOME/Downloads/SpaceHarrierGSSource/Space.Harrier"
 
 echo "==> Assembling..."
 $MERLIN -V $MACROS App.s
+# Two segments (game + music player): Merlin names the listings per segment.
+# The tools read the game's as MAINSEG_Output.txt.
+mv SpaceHarrier_S02_MAINSEG_Output.txt MAINSEG_Output.txt
+rm -f SpaceHarrier_S03_ntpseg_Output.txt
 
 echo "==> Updating app binary on disk: $DISK"
 $CADIUS DELETEFILE "$DISK" /s/$APP_NAME 2>/dev/null || true
@@ -41,7 +45,17 @@ if [ -n "$FONT_OTF" ]; then
     add "$(pwd)/build/FONT.BIN#060000" /s/FONT.BIN /s
 fi
 
-# Music
+# Game music (optional): music/MUSIC.NTP, a NinjaTracker+ song (docs/music.md).
+# Not in the repo; with no file the game is silent.
+if [ -f music/MUSIC.NTP ]; then
+    mkdir -p build
+    cp music/MUSIC.NTP "build/MUSIC.NTP#060000"
+    add "$(pwd)/build/MUSIC.NTP#060000" /s/MUSIC.NTP /s
+else
+    $CADIUS DELETEFILE "$DISK" /s/MUSIC.NTP 2>/dev/null || true
+fi
+
+# FTA's music files (loaded but not played)
 add "$SRC/MUS/BLUE.WBNK"   /s/MUS/BLUE.WBNK   /s/MUS
 add "$SRC/MUS/BLUE.MONDAY"  /s/MUS/BLUE.MONDAY  /s/MUS
 
