@@ -21,8 +21,9 @@ it uses two oscillators per track (oscillator 31 is the player's timer).
 ## In the game
 
 - `LoadMusic` (after `LoadAssets`): opens `MUSIC.NTP`, reads it whole into a
-  locked handle from the Memory Manager (anywhere, not in the game's banks
-  `$40`-`$57`), then `NTPprepare` (X/Y = address, A = 0: two oscillators per
+  locked handle from the Memory Manager (outside the game's banks
+  `$40`-`$57` and out of banks `$00`/`$01`/`$E0`/`$E1`, where the game
+  draws), then `NTPprepare` (X/Y = address, A = 0: two oscillators per
   track) and `NTPplay` (A = 0: loop). Any failure (no file, no memory, not an
   NTP file) leaves the game silent. `MusicOn` says whether it started.
 - `StopMusic` (in `DoQuit`): `NTPstop` silences the song and restores the
@@ -31,6 +32,8 @@ it uses two oscillators per track (oscillator 31 is the player's timer).
   (`+0` prepare, `+3` play, `+6` stop, `+18` get position, `+21` volume,
   `+24` stream a sound) with 16-bit registers, and the player can return with
   8-bit ones: a `REP #$30` follows each call.
+
+Sound effects play over the song through the same player (docs/sound.md).
 
 The player runs from the sound interrupt, a few times per frame. Profiling
 level 1 with a song playing showed no measurable change in frame rate.

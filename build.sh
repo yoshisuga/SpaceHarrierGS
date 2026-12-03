@@ -55,6 +55,16 @@ else
     $CADIUS DELETEFILE "$DISK" /s/MUSIC.NTP 2>/dev/null || true
 fi
 
+# Sound effects (optional): sfx/<name>.wav packed into SFX.BIN by
+# tools/sfx.py (docs/sound.md). Not in the repo; no WAVs, no effects.
+if ls sfx/*.wav >/dev/null 2>&1; then
+    mkdir -p build
+    python3 tools/sfx.py build sfx -o "build/SFX.BIN#060000"
+    add "$(pwd)/build/SFX.BIN#060000" /s/SFX.BIN /s
+else
+    $CADIUS DELETEFILE "$DISK" /s/SFX.BIN 2>/dev/null || true
+fi
+
 # FTA's music files (loaded but not played)
 add "$SRC/MUS/BLUE.WBNK"   /s/MUS/BLUE.WBNK   /s/MUS
 add "$SRC/MUS/BLUE.MONDAY"  /s/MUS/BLUE.MONDAY  /s/MUS

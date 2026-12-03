@@ -127,6 +127,7 @@ Taille          equ  16
             jsr    LoadAssets
             jsr    FontCheck         ; FONT.BIN there? (text is optional)
             jsr    LoadMusic         ; MUSIC.NTP there? (music is optional)
+            jsr    LoadSfx           ; SFX.BIN there? (sound effects are optional)
 
             sep    #$20
             lda    #$02              ; border 2 = checkerboard gen
@@ -2362,6 +2363,8 @@ InitObjects
             sta    ScriptPtr
             FIN                     ; DEMO_MODE
             jsr    InitLevel        ; scenery now comes from the level file
+            lda    #SFX_READY
+            jsr    PlaySfx
             rts
 
 ; =====================================================================
@@ -7036,9 +7039,9 @@ LoadMusic   stz    MusicOn
             pha
             lda    MyUserId
             pha
-            pea    $C000              ; locked + fixed
+            pea    $C008              ; locked + fixed + not in banks $00/$01/$E0/$E1
+            pea    $0000              ; (the game draws into bank $01)
             pea    $0000
-            pea    $0000              ; anywhere
             _NewHandle
             bcc    :lmMem
             pla
@@ -7097,6 +7100,194 @@ StopMusic   lda    MusicOn
             rep    #$30
             stz    MusicOn
 :smDone     rts
+
+; =====================================================================
+; Sound effects (docs/sound.md): SFX.BIN from tools/sfx.py, optional. One
+; bank-safe locked handle; PlaySfx streams a sound through the player's
+; NTPstreamsound, so effects need the player's interrupt: a song must be
+; playing (MusicOn). Oscillator 28 drives the stream, 29/30 play it
+; (left/right); the stream buffer is sound RAM $FE00-$FFFF.
+; =====================================================================
+SFX_READY   equ    0                  ; IDs: tools/sfx.py NAMES
+SFX_SHOT    equ    1
+SFX_EXPLODE equ    2
+SFX_HIT     equ    3
+SFX_SCREAM  equ    4
+SFX_OSC     equ    28
+SFX_PAGE    equ    $FE
+
+LoadSfx     stz    SfxOn
+            lda    #_pSFX
+            sta    _opPath
+            lda    #^_pSFX
+            sta    _opPath+2
+            _OpenGS _opRec
+            bcc    :lsOpen
+            rts                       ; no SFX.BIN: no effects
+:lsOpen     lda    _opRefNum
+            sta    _eofRefNum
+            sta    _rdRefNum
+            sta    _clRefNum
+            _GetEOFGS _eofRec
+            bcc    :lsEof
+            brl    :lsClose
+:lsEof      lda    _eofEOFhi          ; must fit one bank
+            beq    :lsSize
+            brl    :lsClose
+:lsSize     pha                       ; result space
+            pha
+            pea    $0000
+            lda    _eofEOF
+            pha
+            lda    MyUserId
+            pha
+            pea    $C018              ; locked + fixed + one bank + not special memory
+            pea    $0000
+            pea    $0000
+            _NewHandle
+            bcc    :lsMem
+            pla
+            pla
+            brl    :lsClose
+:lsMem      pla
+            sta    _sfxH
+            pla
+            sta    _sfxH+2
+            phd
+            lda    MyDirectPage
+            tcd
+            lda    _sfxH
+            sta    $30
+            lda    _sfxH+2
+            sta    $32
+            ldy    #2
+            lda    [$30],y
+            sta    _rdBuffer+2
+            sta    SfxBase+2
+            lda    [$30]
+            sta    _rdBuffer
+            sta    SfxBase
+            pld
+            lda    _eofEOF
+            sta    _rdReqCount
+            stz    _rdReqCtHi
+            _ReadGS _rdRec
+            bcs    :lsClose
+            _CloseGS _clRec
+            phd                       ; check the magic, keep the count
+            lda    MyDirectPage
+            tcd
+            lda    SfxBase
+            sta    $30
+            lda    SfxBase+2
+            sta    $32
+            lda    [$30]
+            cmp    #$4653             ; "SF"
+            bne    :lsBad
+            ldy    #2
+            lda    [$30],y
+            cmp    #$3158             ; "X1"
+            bne    :lsBad
+            ldy    #4
+            lda    [$30],y
+            sta    SfxCount
+            lda    #1
+            sta    SfxOn
+:lsBad      pld
+            rts
+:lsClose    _CloseGS _clRec
+            rts
+
+; PlaySfx — A = sound ID. Does nothing without SFX.BIN, a song, or the sound.
+PlaySfx     phb                       ; callers may have another data bank
+            phk
+            plb
+            jsr    :psGo
+            plb
+            rts
+:psGo       ldx    SfxOn
+            beq    :psDone
+            ldx    MusicOn
+            beq    :psDone
+            cmp    SfxCount
+            bcs    :psDone
+            phd
+            tax
+            lda    MyDirectPage
+            tcd
+            txa
+            asl                       ; entry = 6 + ID * 10
+            sta    $34
+            asl
+            asl
+            clc
+            adc    $34
+            adc    #6
+            tay
+            lda    SfxBase
+            sta    $30
+            lda    SfxBase+2
+            sta    $32
+            iny                       ; length (hi word first: 0 = no sound)
+            iny
+            iny
+            iny
+            iny
+            iny
+            lda    [$30],y
+            dey
+            dey
+            ora    [$30],y
+            beq    :psNone
+            lda    [$30],y
+            sta    _sfxLen
+            iny
+            iny
+            lda    [$30],y
+            sta    _sfxLen+2
+            iny
+            iny
+            lda    [$30],y            ; freq
+            sta    _sfxFreq
+            tya                       ; back to the offset
+            sec
+            sbc    #8
+            tay
+            lda    [$30],y            ; pointer = base + offset
+            clc
+            adc    SfxBase
+            sta    _sfxPtr
+            iny
+            iny
+            lda    [$30],y
+            adc    SfxBase+2
+            sta    _sfxPtr+2
+            pld
+            ldx    #_sfxReq
+            ldy    #^_sfxReq
+            jsl    NinjaTrackerPlus+24 ; NTPstreamsound
+            rep    #$30
+            rts
+:psNone     pld
+:psDone     rts
+
+; NTPstreamsound request (NTP.Player.s "streamsound")
+_sfxReq
+_sfxPtr     adrl   0                  ; sample address
+_sfxLen     adrl   0                  ; length
+_sfxFreq    da     0                  ; DOC frequency
+            db     SFX_PAGE           ; 512-byte stream buffer page in sound RAM
+            db     SFX_OSC            ; streaming oscillator; the next ones play
+            db     2                  ; playing oscillators
+            db     $FF,$00            ; volume, channel (left)
+            db     $FF,$10            ; volume, channel (right)
+
+SfxOn       da     0
+SfxCount    da     0
+SfxBase     adrl   0
+_sfxH       adrl   0
+_pSFX       da     7
+            asc    'SFX.BIN'
 
 MusicOn     da     0
 MusicHandle adrl   0

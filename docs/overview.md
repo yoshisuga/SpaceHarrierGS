@@ -359,5 +359,5 @@ All in `tools/`, Python 3 + Pillow.
 ### Known TODOs
 
 - One level per game (`LEVELS/L1.LVL`); no title screen, score, or game over
-- No sound effects yet; music is one optional song for the whole game (docs/music.md)
+- Music is one optional song for the whole game (docs/music.md); only the level-start sound effect is hooked up (docs/sound.md)
 - Bank `$4A` and some shape numbers are free for new fixed sprites

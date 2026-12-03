@@ -25,8 +25,14 @@ local frames = 0     -- game frames: writes to _fpsFrames' low byte (UpdateFps i
 local nextSearch = 30
 
 local function find()   -- expansion RAM only (never touch I/O)
-  for bank = 0x02, 0x7f do
+  -- banks $00-$7F and $E0/$E1 (the loader can place the segment in any
+  -- of them), skipping the I/O page $C000-$CFFF of banks $00/$01/$E0/$E1
+  local banks = { 0xe0, 0xe1 }
+  for b = 0x00, 0x7f do banks[#banks + 1] = b end
+  for _, bank in ipairs(banks) do
+    local special = bank < 2 or bank >= 0xe0
     for off = 0, 0xfff0 do
+      if special and off >= 0xc000 and off < 0xd000 then goto continue end
       local a = bank * 0x10000 + off
       if sp:read_u8(a) == 56 and sp:read_u8(a + 1) == 44 then
         local ok = true
@@ -38,6 +44,7 @@ local function find()   -- expansion RAM only (never touch I/O)
         local self = a - syms.Decalage_Y + syms.SegSelf
         if ok and (sp:read_u32(self) & 0xFFFFFF) == self then return a end
       end
+      ::continue::
     end
   end
 end
