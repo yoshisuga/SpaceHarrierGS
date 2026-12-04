@@ -96,7 +96,7 @@ bits of `$C034`):
 | 9 | `Print_Shape` | Objects back to front, player collision checks |
 | 10 | Harrier | Self-modified `JSL TABLE_ROUT+4` for the current frame |
 | 11 | Overlays | `UpdateFPS` (F toggles), `UpdateText` (level messages) |
-| 12 | `FrameCap`, `WaitVBL`, copy | `TSBSpan` (sky band), `CopyLower` (rows, or only drawn-over columns when the ground is still) |
+| 12 | `FrameCap`, `WaitVBL`, copy | `SkyBand` (sky band, per 8-row group), `CopyLower` (rows, or only drawn-over columns when the ground is still) |
 
 ---
 

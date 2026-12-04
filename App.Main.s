@@ -303,16 +303,9 @@ Taille          equ  16
             sbc    LastDirtyTop
             beq    :noSkyClr
             bmi    :noSkyClr
-            tay                       ; band rows LastDirtyTop.._bandEnd-1
-            lda    LastSkyL
-            lsr
-            sta    _spL               ; first word
-            lda    LastSkyR
-            inc
-            lsr
-            sta    _spR               ; end word
-            lda    LastDirtyTop
-            jsr    ClearSpan
+            lda    LastDirtyTop       ; band rows LastDirtyTop.._bandEnd-1:
+            ldx    #1                 ; clear last frame's sprite columns
+            jsr    SkyBand
 :noSkyClr   lda    Ligne_Damier
             sec
             sbc    _bandEnd
@@ -465,7 +458,7 @@ _DrawMan    equ    *-3                ; points to the 3-byte JSL operand
             rep    #$20
             ; Copy rows that changed: from the highest row drawn this frame
             ; or last frame (last frame's sprites were cleared this frame)
-            ; Sky band: union of this and last frame's sprite columns
+            ; Sky band: this and last frame's sprite columns (SkyBand)
             lda    DirtyTop
             cmp    LastDirtyTop
             bcc    :tsbTop
@@ -476,22 +469,9 @@ _DrawMan    equ    *-3                ; points to the 3-byte JSL operand
             sbc    _crTmp2
             beq    :noSkyTsb
             bmi    :noSkyTsb
-            tay
-            lda    SkyL
-            cmp    LastSkyL
-            bcc    :tsbL
-            lda    LastSkyL
-:tsbL       lsr
-            sta    _spL
-            lda    SkyR
-            cmp    LastSkyR
-            bcs    :tsbR
-            lda    LastSkyR
-:tsbR       inc
-            lsr
-            sta    _spR
             lda    _crTmp2
-            jsr    TSBSpan
+            ldx    #0                 ; copy
+            jsr    SkyBand
 :noSkyTsb   jsr    CopyLower          ; mountains, ground: rows or spans
             lda    DirtyTop
             sta    LastDirtyTop
@@ -1697,6 +1677,105 @@ CopyLower   lda    GndValid
             dex
             bpl    :clCopy
             rts
+
+; SkyBand — clear (X = 1) or copy to the display (X = 0) the sky band,
+; rows [A, _bandEnd), where only sprite, text and FPS columns change.
+; One 8-row group at a time, on the columns drawn there: last frame's
+; (GrpL/GrpR still hold them when clearing, LastGrpL/LastGrpR when
+; copying) and, when copying, this frame's too. One sprite high on the
+; left and the Harrier on the right no longer make the whole band full
+; width. Until the display holds a full frame (GndValid = 0: level start)
+; it uses one span for the band, SkyL/SkyR and LastSkyL/LastSkyR.
+SkyBand     sta    _sbRow
+            stx    _sbClr
+            lda    GndValid
+            bne    :sbGrp
+            lda    _bandEnd           ; one span
+            sec
+            sbc    _sbRow
+            tay
+            lda    LastSkyL
+            ldx    _sbClr
+            bne    :sbL
+            cmp    SkyL
+            bcc    :sbL
+            lda    SkyL
+:sbL        lsr
+            sta    _spL
+            lda    LastSkyR
+            ldx    _sbClr
+            bne    :sbR
+            cmp    SkyR
+            bcs    :sbR
+            lda    SkyR
+:sbR        inc
+            lsr
+            sta    _spR
+            lda    _sbRow
+            ldx    _sbClr
+            beq    :sbTsb1
+            jmp    ClearSpan
+:sbTsb1     jmp    TSBSpan
+
+:sbGrp      lda    _sbRow
+            cmp    _bandEnd
+            bcs    :sbRts
+            lsr
+            lsr
+            lsr
+            asl
+            tax                       ; X = group * 2
+            asl
+            asl
+            clc
+            adc    #8                 ; group's end row
+            cmp    _bandEnd
+            bcc    :sbEnd
+            lda    _bandEnd
+:sbEnd      sta    _sbNext
+            lda    _sbClr
+            beq    :sbCopy
+            lda    GrpL,x             ; clear: last frame's columns
+            lsr
+            sta    _spL
+            lda    GrpR,x
+            inc
+            lsr
+            sta    _spR
+            lda    _sbNext
+            sec
+            sbc    _sbRow
+            tay
+            lda    _sbRow
+            jsr    ClearSpan
+            bra    :sbNx
+:sbCopy     lda    GrpL,x             ; copy: this frame's and last's
+            cmp    LastGrpL,x
+            bcc    :sbCL
+            lda    LastGrpL,x
+:sbCL       lsr
+            sta    _spL
+            lda    GrpR,x
+            cmp    LastGrpR,x
+            bcs    :sbCR
+            lda    LastGrpR,x
+:sbCR       inc
+            lsr
+            sta    _spR
+            lda    _sbNext
+            sec
+            sbc    _sbRow
+            tay
+            lda    _sbRow
+            jsr    TSBSpan
+:sbNx       lda    _sbNext
+            sta    _sbRow
+            bra    :sbGrp
+:sbRts      rts
+
+_sbRow      ds     2
+_sbNext     ds     2
+_sbClr      ds     2
 
 ClearSpan
             ldx    #StzChain

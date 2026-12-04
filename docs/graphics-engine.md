@@ -344,5 +344,29 @@ under it) the copy is `CopyLower`:
 The redraw into the shadow buffer is unchanged (fast RAM); only the copy
 shrinks. Showcase in MAME: 15.5 -> 20.3 frames/s with the ground still.
 
+### Sky band per row group (`SkyBand`, 2026-12)
+
+The sky band (rows from the highest sprite down to the mountain top) was
+cleared and copied as one rectangle: the union of every sprite's columns
+over every band row (`SkyL`/`SkyR`). One enemy high on the left and the
+Harrier on the right made it nearly the full width over about 100 rows,
+some 8 KB a frame, more than the whole checkerboard. `SkyBand` clears and
+copies it per 8-row group instead, on the columns drawn in that group
+(the same `GrpL`/`GrpR` that `CopyLower` uses): last frame's when
+clearing, this frame's and last's when copying. On the first frame of a
+level (`GndValid` = 0) it still uses the single `SkyL`/`SkyR` span.
+
+Timed in MAME on level 1 (frame cap lifted, banner removed):
+
+| | before | after |
+|---|---|---|
+| sky copy, ms/frame | 21-22 | 6-8 |
+| sky clear, ms/frame | 9-10 | 5-6 |
+| camera still | 15.8 fps | 20.8 fps |
+| steering | 12.3 fps | 17.5 fps |
+
+The game caps itself at 15 fps (`FrameCap`), so this shows as headroom
+in busy scenes rather than a higher frame rate.
+
 Measured with the FPS readout: 8.5 to about 14.5 fps in MAME. The real
 machine measured 7.8-8 before this change, matching MAME.
