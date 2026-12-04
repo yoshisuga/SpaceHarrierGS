@@ -1208,7 +1208,7 @@ _dvR        ds     2
 ; without a cap, light scenes (still ground) ran much faster than busy
 ; ones. Waits until FrameTicks system ticks (60 Hz, GetTick) have passed
 ; since the last frame was shown. A frame that took longer goes at once.
-; FrameTicks 4 = at most 15 frames/s; 0 = no cap (tools/profile.sh).
+; FrameTicks 3 = at most 20 frames/s; 0 = no cap (tools/profile.sh).
 ; =====================================================================
 FrameCap
 :fcWait     pha
@@ -1226,7 +1226,7 @@ FrameCap
             sta    LastShowTick
             rts
 
-FrameTicks  da     4                 ; ticks per frame at least (15 fps)
+FrameTicks  da     3                 ; ticks per frame at least (20 fps)
 LastShowTick da    0
 _fcNow      ds     2
 

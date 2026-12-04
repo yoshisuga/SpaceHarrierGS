@@ -365,8 +365,9 @@ Timed in MAME on level 1 (frame cap lifted, banner removed):
 | camera still | 15.8 fps | 20.8 fps |
 | steering | 12.3 fps | 17.5 fps |
 
-The game caps itself at 15 fps (`FrameCap`), so this shows as headroom
-in busy scenes rather than a higher frame rate.
+The frame cap (`FrameCap`) went from 15 to 20 fps with this change. Every
+movement is per frame, so the game plays a third faster than at 15; busy
+or steering frames that take longer than 50 ms still run slower.
 
 Measured with the FPS readout: 8.5 to about 14.5 fps in MAME. The real
 machine measured 7.8-8 before this change, matching MAME.

@@ -311,7 +311,8 @@ tools/profile.sh 15 test/play.2mg 250    # seconds, disk, start at LevelStep
 
 The game moves everything a fixed amount per frame, so its speed follows
 the frame rate. `FrameCap` (before `WaitVBL`) holds it to at most one
-frame per `FrameTicks` system ticks (60 Hz `GetTick`): 4 = 15 frames/s.
+frame per `FrameTicks` system ticks (60 Hz `GetTick`): 3 = 20 frames/s
+(4, 15 frames/s, until the sky band copy got cheaper).
 Raise it to slow the game down, lower it to speed it up; scenes too busy
 to reach the cap are unaffected.
 
