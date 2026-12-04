@@ -39,16 +39,20 @@ mkdir -p build/lt && cp build/LT.LVL "build/lt/L1.LVL#060000"
 ./cadius CREATEFOLDER "$DISK" /s/LEVELS >/dev/null 2>&1 || true
 ./cadius DELETEFILE "$DISK" /s/LEVELS/L1.LVL >/dev/null 2>&1 || true
 ./cadius ADDFILE "$DISK" /s/LEVELS "$ROOT/build/lt/L1.LVL#060000" >/dev/null
-# LT_ADD="a/MUSIC.NTP#060000 b/SFX.BIN#060000": extra files for /s (sound tests)
-for f in $LT_ADD; do
-    ./cadius DELETEFILE "$DISK" "/s/$(basename "${f%%#*}")" >/dev/null 2>&1 || true
-    ./cadius ADDFILE "$DISK" /s "$f" >/dev/null
+# LT_ADD="a/MUSIC.NTP#060000 b/SFX.BIN#060000 SONGS=c/BOSS1.NTP#060000":
+# extra files for /s, or for a folder in it with FOLDER= (sound tests)
+for e in $LT_ADD; do
+    dir=/s; f="$e"
+    case "$e" in *=*) dir="/s/${e%%=*}"; f="${e#*=}"
+        ./cadius CREATEFOLDER "$DISK" "$dir" >/dev/null 2>&1 || true ;; esac
+    ./cadius DELETEFILE "$DISK" "$dir/$(basename "${f%%#*}")" >/dev/null 2>&1 || true
+    ./cadius ADDFILE "$DISK" "$dir" "$f" >/dev/null
 done
 
 PROBE_SYMS=$(python3 tools/syms.py MAINSEG_Output.txt Decalage_Y SegSelf Shape_Hauteur ShapeInfo ObjFlags EslotEnd \
     ObjArray ObjZ LevelStep Ligne_Damier Coordonnee_X HarrierRow HarrierCol \
     PlayerDead Shape_Largeur _dsJSL _Nbr_Shape _Colonne_Shape _screenRow \
-    _Exploreur _Profondeur _siFlags _plTmp FireFlag Invincible \
+    _Exploreur _Profondeur _siFlags _plTmp FireFlag Invincible CurSong \
     ScrollSpeed CurrentStage LevelFrac LevelEvt LevelEvtOn AmbDensity EnOpen \
     BossHealth BossActive FontOk AnimClock)
 # Optional test-only Harrier moves: "probe_harrier": [{"step","col","row"}]

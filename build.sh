@@ -56,6 +56,19 @@ else
     $CADIUS DELETEFILE "$DISK" /s/MUSIC.NTP 2>/dev/null || true
 fi
 
+# Level songs (optional): music/<name>.ntp besides MUSIC.NTP go to
+# /s/SONGS/<NAME>.NTP for the levels' "music" events (docs/music.md).
+if [ -z "$NO_EXTRAS" ]; then
+    for f in music/*.ntp music/*.NTP; do
+        [ -e "$f" ] || continue
+        n=$(basename "$f" | tr '[:lower:]' '[:upper:]')
+        [ "$n" = "MUSIC.NTP" ] && continue
+        $CADIUS CREATEFOLDER "$DISK" /s/SONGS 2>/dev/null || true
+        cp "$f" "build/$n#060000"
+        add "$(pwd)/build/$n#060000" "/s/SONGS/$n" /s/SONGS
+    done
+fi
+
 # Sound effects (optional): sfx/<name>.wav packed into SFX.BIN by
 # tools/sfx.py (docs/sound.md). Not in the repo; no WAVs, no effects.
 if [ -z "$NO_EXTRAS" ] && ls sfx/*.wav >/dev/null 2>&1; then

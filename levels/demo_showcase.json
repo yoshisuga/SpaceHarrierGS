@@ -640,7 +640,8 @@
    "type": "ship",
    "path": "cross_and_dive",
    "count": 6,
-   "interval": 5
+   "interval": 5,
+   "sight": true
   },
   {
    "dist": 260,
@@ -804,7 +805,8 @@
    "path": "swoop",
    "count": 6,
    "interval": 4,
-   "alternate": true
+   "alternate": true,
+   "sight": true
   },
   {
    "dist": 600,
@@ -912,6 +914,7 @@
    "segments": 5,
    "health": 16,
    "x": 0,
+   "music": "boss1",
    "damage_palette": [
     {
      "5": "093",

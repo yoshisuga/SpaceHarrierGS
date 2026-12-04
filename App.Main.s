@@ -588,6 +588,8 @@ _DrawMan    equ    *-3                ; points to the 3-byte JSL operand
             ; Death over — respawn
             stz    PlayerDead
             stz    Shape_Man          ; back to frame 0 (running)
+            lda    #SFX_GETREADY
+            jsr    PlaySfx
             lda    #140               ; reset to default height
             sta    HarrierRow
             bra    :noAnim
@@ -2293,6 +2295,7 @@ LOP_BOSS    equ  8
 LOP_WAITBOSS equ 9          ; hold the event list here while a boss is alive
 LOP_TEXT    equ  10         ; show a message (LevelText)
 LOP_BACKDROP equ 11         ; switch the backdrop band (docs/backdrops.md)
+LOP_MUSIC   equ  12         ; switch songs (docs/music.md)
 ; Backdrops: FTA's mountains at $400000 (0), the level's at $402000.. (1-6),
 ; 8 KB apart in bank $40 (the font is at $40F000). MOUNT layout, 7 KB each.
 BD_BASE     equ  $400000
@@ -3300,6 +3303,7 @@ InitLevel
             jsr    SetTheme
 :ilDone     jsr    LoadSets
             jsr    LoadBackdrops
+            jsr    LoadSongs        ; the level's songs (MUSIC events)
             rts
 
 ; LoadBackdrops — load the level's backdrop files (table at LEVEL_BASE +
@@ -3444,7 +3448,16 @@ RunLevel
             BEQL   :rlText
             cmp    #LOP_BACKDROP
             BEQL   :rlBack
+            cmp    #LOP_MUSIC
+            BEQL   :rlMusic
             BRL    :rlSkip          ; unknown opcode: skip it by length
+:rlMusic    ldal   LEVEL_BASE+5,x   ; flags: bit0 = a boss's song
+            and    #$0001
+            sta    SongBackAtBossKill
+            ldal   LEVEL_BASE+4,x   ; slot (LoadSongs; $FF = not loaded)
+            and    #$00FF
+            jsr    PlaySong
+            BRL    :rlSkip
 :rlWaitB    lda    BossActive       ; boss still alive: stay on this event
             BNEL   :rlRts           ; (distance keeps counting meanwhile)
             BRL    :rlSkip
@@ -3770,6 +3783,12 @@ LevelWaveCommon
             ldal   LEVEL_BASE+9,x
             and    #$00FF
             sta    _wvFlags
+            ldal   LEVEL_BASE+7,x   ; formation: flags in the header pad byte
+            ldy    _wvForm
+            bne    :lwSightF
+            lda    _wvFlags
+:lwSightF   and    #$0004           ; bit 2: play 'sight' as each member appears
+            sta    _wvSight
             ldal   LEVEL_BASE+10,x  ; x (signed word)
             sta    _wvX
             lda    _wvForm
@@ -3897,6 +3916,8 @@ ReserveAt   txa
             sta    EnXOfs,y
             lda    _wvAltOfs
             sta    EnAltOfs,y
+            lda    _wvSight
+            sta    EnSight,y
             lda    _wvMir
             sta    EnMirror,y
             lda    #0
@@ -4034,6 +4055,7 @@ LevelBoss
             stz    _wvAltOfs
             stz    _wvMir
             ldx    _lbStart
+            stz    _wvSight         ; bosses arrive without the 'sight' sound
             jsr    ReserveAt        ; X = head slot (kept)
             stx    BossHeadSlot
             lda    #1
@@ -4331,7 +4353,16 @@ BossHit
 
 ; BossKill — explode the head and every body segment
 BossKill
-            jsr    BossPalRestore   ; (the explosion in normal colours)
+            lda    SongBackAtBossKill ; the boss brought its own song: back
+            beq    :bkSong          ; to the main one
+            stz    SongBackAtBossKill
+            phx
+            phy
+            lda    #0
+            jsr    PlaySong
+            ply
+            plx
+:bkSong     jsr    BossPalRestore   ; (the explosion in normal colours)
             stz    BossActive
             lda    BossHeadSlot
             sta    _buSlot
@@ -4382,7 +4413,15 @@ WaveEnemy
             sta    EnDelay,y
             beq    :weRun           ; appears this frame
             rts
-:weRun      lda    EnPath,y
+:weRun      lda    EnSight,y        ; first frame of a 'sight' wave member
+            beq    :weNoSight
+            lda    #0
+            sta    EnSight,y
+            phy
+            lda    #SFX_SIGHT
+            jsr    PlaySfx
+            ply
+:weNoSight  lda    EnPath,y
             sta    _wvPath
             tax
             lda    EnFrame,y
@@ -4506,6 +4545,7 @@ _wvForm     ds     2
 _wvRec      ds     2
 _wvAltOfs   ds     2
 _wvMir      ds     2
+_wvSight    da     0                ; WAVE flag bit 2 / FORMATION flags bit 2
 
 ; NatToIdx2 — A = nature code → A = type index * 2 (ShapeInfo/ObjFlags order)
 ;   natures 0-2 → index 0-2;  $81+ → index 3+
@@ -7038,21 +7078,47 @@ SHR_Off
 ; return with 8-bit ones, hence the REP after each.
 ; =====================================================================
 LoadMusic   stz    MusicOn
+            lda    #$FFFF
+            sta    CurSong
             lda    #_pMUSIC
             sta    _opPath
             lda    #^_pMUSIC
             sta    _opPath+2
+            jsr    LoadToHandle
+            bcs    :lmRts             ; no MUSIC.NTP: silence (until a level song)
+            lda    _lthAddr
+            sta    SongAddr
+            lda    _lthAddr+2
+            sta    SongAddr+2
+            ldx    _lthAddr           ; X/Y = song address
+            ldy    _lthAddr+2
+            lda    #0                 ; 2 oscillators per track
+            jsl    NinjaTrackerPlus   ; NTPprepare
+            rep    #$30
+            bcs    :lmBad
+            lda    #1                 ; prepared; StartMusic plays it when
+            sta    MusicOn            ; the level starts
+            stz    CurSong
+:lmRts      rts
+:lmBad      stz    SongAddr           ; not an NTP song: forget it
+            stz    SongAddr+2
+            rts
+
+; LoadToHandle — read the file at _opPath into a new locked handle, out of
+; banks $00/$01/$E0/$E1 (the game draws into bank $01). Out: carry clear
+; and _lthAddr = its address, or carry set (no file, no memory, read error).
+LoadToHandle
             _OpenGS _opRec
-            bcc    :lmOpen
-            rts                       ; no MUSIC.NTP: silence
-:lmOpen     lda    _opRefNum
+            bcc    :lhOpen
+            rts
+:lhOpen     lda    _opRefNum
             sta    _eofRefNum
             sta    _rdRefNum
             sta    _clRefNum
             _GetEOFGS _eofRec
-            bcc    :lmEof
-            brl    :lmClose
-:lmEof      pha                       ; result space
+            bcc    :lhEof
+            brl    :lhClose
+:lhEof      pha                       ; result space
             pha
             lda    _eofEOFhi
             pha
@@ -7060,68 +7126,174 @@ LoadMusic   stz    MusicOn
             pha
             lda    MyUserId
             pha
-            pea    $C008              ; locked + fixed + not in banks $00/$01/$E0/$E1
-            pea    $0000              ; (the game draws into bank $01)
+            pea    $C008              ; locked + fixed + not in special memory
+            pea    $0000
             pea    $0000
             _NewHandle
-            bcc    :lmMem
+            bcc    :lhMem
             pla
             pla
-            brl    :lmClose
-:lmMem      pla
-            sta    MusicHandle
+            brl    :lhClose
+:lhMem      pla
+            sta    _lthH
             pla
-            sta    MusicHandle+2
+            sta    _lthH+2
             phd
             lda    MyDirectPage
             tcd
-            lda    MusicHandle        ; dereference
+            lda    _lthH              ; dereference
             sta    $30
-            lda    MusicHandle+2
+            lda    _lthH+2
             sta    $32
             ldy    #2
             lda    [$30],y
             sta    _rdBuffer+2
+            sta    _lthAddr+2
             lda    [$30]
             sta    _rdBuffer
+            sta    _lthAddr
             pld
             lda    _eofEOF
             sta    _rdReqCount
             lda    _eofEOFhi
             sta    _rdReqCtHi
             _ReadGS _rdRec
-            bcs    :lmFree
+            bcs    :lhFree
             _CloseGS _clRec
-            ldx    _rdBuffer          ; X/Y = song address
-            ldy    _rdBuffer+2
-            lda    #0                 ; 2 oscillators per track
-            jsl    NinjaTrackerPlus   ; NTPprepare
-            rep    #$30
-            bcs    :lmDispose
-            lda    #1                 ; prepared; StartMusic plays it when
-            sta    MusicOn            ; the level starts
+            clc
             rts
-:lmFree     _CloseGS _clRec
-:lmDispose  lda    MusicHandle+2
+:lhFree     _CloseGS _clRec
+            lda    _lthH+2
             pha
-            lda    MusicHandle
+            lda    _lthH
             pha
             _DisposeHandle
+            sec
             rts
-:lmClose    _CloseGS _clRec
+:lhClose    _CloseGS _clRec
+            sec
             rts
 
-; StartMusic — start the prepared song, looping (once; the level start)
-StartMusic  lda    MusicOn
-            beq    :stDone
+; LoadSongs — at level start: load every song the level's MUSIC events name
+; (GS/OS path in the event, docs/level-format.md) and write its slot (1..)
+; into the event, so switching songs never waits for the disk. Once.
+LoadSongs   lda    SongsDone
+            beq    :lsgGo
+            rts
+:lsgGo      inc    SongsDone
+            lda    LevelActive
+            bne    :lsgOk
+            rts
+:lsgOk      lda    #1
+            sta    _sgNext
+            lda    LevelFirst
+            sta    _sgEvt
+:lsgLoop    ldx    _sgEvt
+            ldal   LEVEL_BASE+2,x   ; op
+            and    #$00FF
+            cmp    #LOP_END
+            beq    :lsgDone
+            cmp    #LOP_LOOP
+            beq    :lsgDone
+            cmp    #LOP_MUSIC
+            bne    :lsgNext
+            ldal   LEVEL_BASE+6,x   ; path length (0 = main, slot 0)
+            beq    :lsgNext
+            lda    _sgNext
+            cmp    #SONG_MAX
+            bcs    :lsgNext         ; too many: the event stays $FF (ignored)
+            lda    #LEVEL_BASE      ; the path: LEVEL_BASE + event + 6
+            clc
+            adc    _sgEvt
+            adc    #6
+            sta    _opPath
+            lda    #^LEVEL_BASE
+            sta    _opPath+2
+            jsr    LoadToHandle
+            bcs    :lsgNext         ; missing song: the event stays $FF
+            lda    _sgNext
+            asl
+            asl
+            tay
+            lda    _lthAddr
+            sta    SongAddr,y
+            lda    _lthAddr+2
+            sta    SongAddr+2,y
+            sep    #$20
+            lda    _sgNext
+            ldx    _sgEvt
+            stal   LEVEL_BASE+4,x   ; this event plays slot _sgNext
+            rep    #$20
+            inc    _sgNext
+:lsgNext    ldx    _sgEvt
+            ldal   LEVEL_BASE+3,x   ; event length
+            and    #$00FF
+            beq    :lsgDone
+            clc
+            adc    _sgEvt
+            sta    _sgEvt
+            bra    :lsgLoop
+:lsgDone    rts
+
+; StartMusic — the level start: play the main song (MUSIC.NTP)
+StartMusic  lda    #0
+            ; fall through
+
+; PlaySong — A = song slot (0 = MUSIC.NTP, 1.. the level's songs; $FF or
+; an empty slot: ignored). Switches songs (NTPstop, NTPprepare, NTPplay),
+; or starts the prepared one; the song already playing carries on.
+PlaySong    phb
+            phk
+            plb
+            jsr    :pgGo
+            plb
+            rts
+:pgGo       cmp    #SONG_MAX
+            bcs    :pgRts
+            sta    _sgSlot
+            asl
+            asl
+            tax
+            lda    SongAddr,x
+            ora    SongAddr+2,x
+            beq    :pgRts           ; no song in this slot
+            lda    _sgSlot
+            cmp    CurSong
+            bne    :pgNew
             lda    MusicPlaying
-            bne    :stDone
-            lda    #0                 ; loop the song
+            bne    :pgRts           ; already playing
+            bra    :pgPlay
+:pgNew      lda    MusicOn
+            beq    :pgPrep
+            jsl    NinjaTrackerPlus+6 ; NTPstop
+            rep    #$30
+            stz    MusicOn
+            stz    MusicPlaying
+:pgPrep     lda    _sgSlot
+            asl
+            asl
+            tax
+            lda    SongAddr+2,x
+            tay
+            lda    SongAddr,x
+            tax
+            lda    #0
+            jsl    NinjaTrackerPlus   ; NTPprepare
+            rep    #$30
+            bcs    :pgFail
+            lda    #1
+            sta    MusicOn
+            lda    _sgSlot
+            sta    CurSong
+:pgPlay     lda    #0                 ; loop the song
             jsl    NinjaTrackerPlus+3 ; NTPplay
             rep    #$30
             lda    #1
             sta    MusicPlaying
-:stDone     rts
+:pgRts      rts
+:pgFail     lda    #$FFFF
+            sta    CurSong
+            rts
 
 ; StopMusic — stop the song, silence its oscillators, restore the interrupt
 StopMusic   lda    MusicOn
@@ -7132,12 +7304,22 @@ StopMusic   lda    MusicOn
             stz    MusicPlaying
 :smDone     rts
 
+SONG_MAX    equ    4                  ; MUSIC.NTP + 3 level songs (levelc MUSIC_MAX)
+SongAddr    adrl   0,0,0,0            ; loaded songs (0 = none)
+CurSong     da     $FFFF              ; slot prepared in the player ($FFFF = none)
+SongBackAtBossKill da 0               ; a boss's song: back to main when it dies
+SongsDone   da     0
+_sgNext     da     0
+_sgEvt      da     0
+_sgSlot     da     0
+_lthH       adrl   0
+_lthAddr    adrl   0
+
 ; =====================================================================
 ; Sound effects (docs/sound.md): SFX.BIN from tools/sfx.py, optional,
 ; loaded at SFX_BASE (a locked handle at that address); PlaySfx streams a sound through the player's
 ; NTPstreamsound, so effects need the player's interrupt: a song must be
-; playing (MusicOn). Oscillator 28 drives the stream, 29/30 play it
-; (left/right); the stream buffer is sound RAM $FE00-$FFFF.
+; playing (MusicOn). SFX_CH channels mix: see ChOsc / ChPage.
 ; =====================================================================
 SFX_READY   equ    0                  ; IDs: tools/sfx.py NAMES
 SFX_SHOT    equ    1
@@ -7145,10 +7327,11 @@ SFX_EXPLODE equ    2
 SFX_HIT     equ    3
 SFX_SCREAM  equ    4
 SFX_DEFLECT equ    5
-SFX_OSC     equ    28
+SFX_SIGHT   equ    6
+SFX_GETREADY equ   7
+SFX_CH      equ    3                  ; sounds at once (oscillators 22-30)
 SFX_BASE    equ    $580000            ; SFX.BIN: banks $58-$5A (free on 8 MB)
 SFX_BANKS   equ    3                  ; tools/sfx.py BANKS
-SFX_PAGE    equ    $FE
 
 LoadSfx     stz    SfxOn
             lda    #_pSFX
@@ -7294,8 +7477,9 @@ PlaySfx     phb                       ; callers may have another data bank
             adc    SfxBase+2
             sta    _sfxPtr+2
             pld
-            ; One sound at a time: a sound still playing is only cut off by
-            ; one of the same or higher priority (SfxPri)
+            ; Up to SFX_CH sounds at once: take a free channel, else the one
+            ; playing the least important sound, unless it is more important
+            ; than this one (SfxPri)
             pha
             pha
             _GetTick
@@ -7306,15 +7490,31 @@ PlaySfx     phb                       ; callers may have another data bank
             lda    SfxPri,x
             and    #$00FF
             sta    _sfxP
-            lda    _sfxNow
+            lda    #$FFFF
+            sta    _sfxLowP
+            ldx    #0               ; channel * 2
+:chLoop     lda    ChEnd,x          ; ended? (end - now <= 0, or stale)
             sec
-            sbc    SfxEndTick
-            bpl    :psFree          ; the last sound has ended
+            sbc    _sfxNow
+            bmi    :chTake
+            beq    :chTake
+            cmp    #$4000
+            bcs    :chTake
+            lda    ChPri,x
+            cmp    _sfxLowP
+            bcs    :chNext
+            sta    _sfxLowP
+            stx    _sfxLowCh
+:chNext     inx
+            inx
+            cpx    #SFX_CH*2
+            bcc    :chLoop
             lda    _sfxP
-            cmp    SfxCurPri
-            bcc    :psDone2         ; a more important one is playing
-:psFree     lda    _sfxP
-            sta    SfxCurPri
+            cmp    _sfxLowP
+            bcc    :psDone2         ; all busy with more important sounds
+            ldx    _sfxLowCh
+:chTake     lda    _sfxP
+            sta    ChPri,x
             lda    _sfxLen          ; ends in about len / 228 ticks
             xba
             and    #$00FF           ; len / 256
@@ -7328,7 +7528,13 @@ PlaySfx     phb                       ; callers may have another data bank
             clc
             adc    _sfxP
             adc    _sfxNow
-            sta    SfxEndTick
+            sta    ChEnd,x
+            sep    #$20
+            lda    ChOsc,x          ; this channel's oscillators and buffer
+            sta    _sfxOsc
+            lda    ChPage,x
+            sta    _sfxPage
+            rep    #$20
             ldx    #_sfxReq
             ldy    #^_sfxReq
             jsl    NinjaTrackerPlus+24 ; NTPstreamsound
@@ -7340,20 +7546,28 @@ PlaySfx     phb                       ; callers may have another data bank
 
 ; Priority per sound ID: the level-start voice and the player's death are
 ; never cut off by shots; explosions and hits beat shots and deflections
-SfxPri      db     3,1,2,2,3,1      ; ready shot explode hit scream deflect
+SfxPri      db     3,1,2,2,3,1,2,3  ; ready shot explode hit scream deflect
+                                    ; sight getready
 _sfxId      da     0
 _sfxNow     da     0
 _sfxP       da     0
-SfxCurPri   da     0
-SfxEndTick  da     0
+_sfxLowP    da     0
+_sfxLowCh   da     0
+; Per channel (word index): oscillators 22-24, 25-27, 28-30 (the first one
+; drives the stream, the other two play it left and right) and stream
+; buffers $FA00, $FC00, $FE00 in sound RAM
+ChOsc       da     22,25,28
+ChPage      da     $FA,$FC,$FE
+ChPri       da     0,0,0
+ChEnd       da     0,0,0            ; GetTick when the sound ends
 
 ; NTPstreamsound request (NTP.Player.s "streamsound")
 _sfxReq
 _sfxPtr     adrl   0                  ; sample address
 _sfxLen     adrl   0                  ; length
 _sfxFreq    da     0                  ; DOC frequency
-            db     SFX_PAGE           ; 512-byte stream buffer page in sound RAM
-            db     SFX_OSC            ; streaming oscillator; the next ones play
+_sfxPage    db     0                  ; 512-byte stream buffer page in sound RAM
+_sfxOsc     db     0                  ; streaming oscillator; the next 2 play
             db     2                  ; playing oscillators
             db     $FF,$00            ; volume, channel (left)
             db     $FF,$10            ; volume, channel (right)
@@ -7367,7 +7581,6 @@ _pSFX       da     7
 
 MusicOn     da     0                  ; song loaded and prepared
 MusicPlaying da    0                  ; StartMusic has run
-MusicHandle adrl   0
 _pMUSIC     da     9
             asc    'MUSIC.NTP'
 
@@ -8139,6 +8352,7 @@ EnDelay     ds     NUM_ENEMY_SLOTS*2   ; frames before it appears
 EnXOfs      ds     NUM_ENEMY_SLOTS*2   ; member x offset
 EnMirror    ds     NUM_ENEMY_SLOTS*2   ; 1 = path flipped left/right
 EnAltOfs    ds     NUM_ENEMY_SLOTS*2   ; member altitude offset (formations)
+EnSight     ds     NUM_ENEMY_SLOTS*2   ; nonzero: play 'sight' when it appears
 EnLast      ds     NUM_ENEMY_SLOTS*2   ; path frame sampled this frame
 EnOpen      ds     NUM_ENEMY_SLOTS*2   ; 1 = path says open: animate at any depth,
                                        ;     no player collision

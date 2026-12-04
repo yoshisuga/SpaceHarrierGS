@@ -13,7 +13,7 @@
   },
   "events": [
     { "dist": 3, "op": "wave", "type": "ship", "path": "far_cross_then_dive",
-      "count": 6, "interval": 5 },
+      "count": 6, "interval": 5, "sight": true },
     { "dist": 110, "op": "loop" }
   ]
 }

@@ -22,7 +22,26 @@ HEADER_SIZE = 18
 MAX_SIZE = 0x8000          # LEVEL_BASE $438000 .. $43FFFF
 
 (OP_END, OP_SPEED, OP_AMBIENT, OP_PLACE, OP_THEME, OP_LOOP, OP_WAVE, OP_FORMATION,
- OP_BOSS, OP_WAIT_BOSS, OP_TEXT, OP_BACKDROP) = range(12)
+ OP_BOSS, OP_WAIT_BOSS, OP_TEXT, OP_BACKDROP, OP_MUSIC) = range(13)
+
+# Music (docs/music.md): "main" is MUSIC.NTP; any other name is
+# music/<name>.ntp, copied by build.sh to /s/SONGS/<NAME>.NTP. The game
+# preloads a level's songs at level start (up to MUSIC_MAX besides main).
+MUSIC_MAX = 3
+
+
+def music_params(ev, where, until_boss_dies=False):
+    """slot (filled in by the game; 0 = main), flags (bit0: back to main
+    when the boss dies), path length (word), GS/OS path, pad to even."""
+    name = ev.get("name")
+    if not isinstance(name, str) or not name.replace("_", "").isalnum() or len(name) > 8:
+        raise LevelError(f"{where}: music name: up to 8 letters/digits ('main' = MUSIC.NTP)")
+    flags = 1 if until_boss_dies else 0
+    if name.lower() == "main":
+        return bytes([0, flags]) + struct.pack("<H", 0)
+    path = ("SONGS/" + name.upper() + ".NTP").encode()
+    out = bytes([0xFF, flags]) + struct.pack("<H", len(path)) + path
+    return out + (b"\0" if len(out) % 2 else b"")
 
 # Backdrops (docs/backdrops.md): "mountains" is FTA's, always loaded
 # (backdrop 0); a level loads up to 6 more from backdrops/<name>.png,
@@ -636,6 +655,8 @@ def encode_event(ev, idx):
         if name == "mountains":
             return OP_BACKDROP, bytes([0, 0])
         return OP_BACKDROP, bytes([BACKDROPS[name], 0])
+    if op == "music":
+        return OP_MUSIC, music_params(ev, where, ev.get("_boss_music", False))
     if op == "speed":
         return OP_SPEED, struct.pack("<H", speed_val(ev["speed"], where))
     if op == "theme":
@@ -693,13 +714,14 @@ def encode_event(ev, idx):
         x = ev.get("x", 0)
         if not -128 <= dx <= 127 or not -32768 <= x <= 32767:
             raise LevelError(f"{where}: dx/x out of range")
-        flags = (1 if ev.get("mirror") else 0) | (2 if ev.get("alternate") else 0)
+        flags = ((1 if ev.get("mirror") else 0) | (2 if ev.get("alternate") else 0)
+                 | (4 if ev.get("sight") else 0))     # bit 2: 'sight' sound per member
         if "formation" in ev:
             # one record per member: x (word), alt offset, delay, mirror, pad
             form = ev["formation"]
             if not 1 <= len(form) <= MAX_WAVE:
                 raise LevelError(f"{where}: formation needs 1-{MAX_WAVE} members")
-            out = bytearray([ENEMIES[etype], PATH_INDEX[path], len(form), 0])
+            out = bytearray([ENEMIES[etype], PATH_INDEX[path], len(form), flags & 4])
             for i, m in enumerate(form):
                 mx = x + m.get("x", 0)
                 malt = m.get("alt", 0)
@@ -790,6 +812,18 @@ def compile_level(src):
     if src.get("banner", True) and not any(
             e.get("op") == "text" and e.get("dist", 0) == 0 for e in events):
         events = [dict(e) for e in DEFAULT_BANNER] + events
+    # A boss's "music": switch when it appears, back to main when it dies
+    withmusic = []
+    for e in events:
+        if e.get("op") == "boss" and "music" in e:
+            withmusic.append({"dist": e.get("dist", 0), "op": "music",
+                              "name": e["music"], "_boss_music": True})
+        withmusic.append(e)
+    events = withmusic
+    songs = {e["name"].lower() for e in events
+             if e.get("op") == "music" and isinstance(e.get("name"), str)} - {"main"}
+    if len(songs) > MUSIC_MAX:
+        raise LevelError(f"a level can use {MUSIC_MAX} songs besides main ({len(songs)} here)")
     if "backdrop" in src:       # the level's starting backdrop
         events = [{"dist": 0, "op": "backdrop", "name": src["backdrop"]}] + events
     bnames = backdrop_names(src, events)
@@ -863,7 +897,7 @@ def dump(data):
     names = {OP_END: "END", OP_SPEED: "SPEED", OP_AMBIENT: "AMBIENT",
              OP_PLACE: "PLACE", OP_THEME: "THEME", OP_LOOP: "LOOP", OP_WAVE: "WAVE",
              OP_FORMATION: "FORMATION", OP_BOSS: "BOSS", OP_WAIT_BOSS: "WAIT_BOSS",
-             OP_TEXT: "TEXT", OP_BACKDROP: "BACKDROP"}
+             OP_TEXT: "TEXT", OP_BACKDROP: "BACKDROP", OP_MUSIC: "MUSIC"}
     ver, theme, speed, first, ptab, eset, sset, bd = struct.unpack_from("<BBHHHHHH", data, 4)
     print(f"header: v{ver} theme={theme} speed={speed} first=${first:04X} "
           f"paths=${ptab:04X} size={len(data)}")

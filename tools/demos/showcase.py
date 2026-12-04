@@ -124,7 +124,7 @@ events = [
     {"dist": 0, "op": "ambient", "density": 18, "spread": 100,
      "mix": [{"type": "tree", "weight": 3}, dict(SKY_ROCK, weight=2)]},
     {"dist": 40, "op": "wave", "type": "ship", "path": "cross_and_dive",
-     "count": 6, "interval": 5},
+     "count": 6, "interval": 5, "sight": True},
 
     # 2. towers, then a run of gates to fly through
     {"dist": 160, "op": "ambient", "density": 22, "spread": 110,
@@ -137,7 +137,7 @@ events = [
     {"dist": 360 + S, "op": "place", "type": "mammoth", "x": -34},
     {"dist": 360 + S, "op": "place", "type": "mammoth", "x": 34},
     {"dist": 400 + S, "op": "wave", "type": "ship", "path": "swoop", "count": 6,
-     "interval": 4, "alternate": True},
+     "interval": 4, "alternate": True, "sight": True},
     {"dist": 440 + S, "op": "place", "type": "mammoth", "x": -20},
     {"dist": 440 + S, "op": "place", "type": "mammoth", "x": 20},
     {"dist": 500 + S, "op": "ambient", "density": 8, "spread": 120,
@@ -162,7 +162,7 @@ events = [
     {"dist": BOSS_AT - 30, "op": "text", "text": "Dragon approaching", "row": 60,
      "frames": 60},
     {"dist": BOSS_AT, "op": "boss", "type": "dragon", "path": "dragon_eight3",
-     "segments": 5, "health": 16, "x": 0,
+     "segments": 5, "health": 16, "x": 0, "music": "boss1",
      "damage_palette": [{"5": "093", "C": "0D5", "D": "062"},
                         {"5": "8A1", "C": "BC2", "D": "560"},
                         {"5": "874", "C": "B95", "D": "542"},

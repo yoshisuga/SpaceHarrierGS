@@ -15,6 +15,8 @@ Put WAVs in `sfx/`, named after the sound they replace:
 | 3 | `hit.wav` | a shot hits the boss's head (it loses health) |
 | 4 | `scream.wav` | the Harrier is hit (not while invincible) |
 | 5 | `deflect.wav` | a shot glances off something that can't be hurt (towers and other indestructible scenery, the dragon's body, a shielded enemy) |
+| 6 | `sight.wav` | each member of a wave with `"sight": true` appears (docs/level-format.md) |
+| 7 | `getready.wav` | the Harrier gets back up after being hit |
 
 `./build.sh` and `tools/play.sh` pack them into `/s/SFX.BIN` with
 `tools/sfx.py` whenever `sfx/` has WAVs. `sfx/` is in `.gitignore`, like
@@ -63,15 +65,17 @@ leaves the gap unused. `sfx.py list` shows each sound's offset.
   anywhere. It does nothing without `SFX.BIN`, without the sound, or
   without a song playing: streaming runs from the player's interrupt,
   which only `NTPprepare` installs.
-- Oscillator 28 drives the stream (its interrupt every 256 samples copies
-  the next 256 bytes), 29 and 30 play it left and right at full volume.
-  The 512-byte stream buffer is sound RAM `$FE00`-`$FFFF`: songs whose
-  samples reach that far would collide with it.
-- One stream at a time, with priorities (`SfxPri`): a sound still playing
-  is cut off only by one of the same or higher priority. `ready` and
-  `scream` are 3, `explode` and `hit` 2, `shot` and `deflect` 1, so shots
-  never cut off the intro voice or an explosion. `PlaySfx` estimates when
-  a sound ends from its length (`SfxEndTick`, in GetTick ticks).
+- Three channels mix (`SFX_CH`): oscillators 22-24, 25-27 and 28-30, the
+  first of each driving its stream (an interrupt every 256 samples copies
+  the next 256 bytes) and the other two playing it left and right, with
+  stream buffers at sound RAM `$FA00`, `$FC00` and `$FE00`. A song must
+  leave those oscillators and the top 1.5 KB of sound RAM free (songs
+  with up to 11 two-oscillator tracks, samples below `$FA00`).
+- A new sound takes a free channel; when all three are busy it replaces
+  the one playing the least important sound (`SfxPri`), unless that one
+  is more important. `ready`, `scream` and `getready` are 3, `explode`,
+  `hit` and `sight` 2, `shot` and `deflect` 1. `PlaySfx` estimates when a
+  sound ends from its length (`ChEnd`, in GetTick ticks).
 
 Tested in MAME by recording the audio (`-wavwrite`): a test sound of ten
 0.1 s segments alternating 2 kHz and 3.2 kHz plays all ten at the right
@@ -79,4 +83,7 @@ length and pitch over the music, then stops, also from bank 2 of a
 185 KB `SFX.BIN`. With distinct test tones per sound, `test_shoot` (run
 with `LT_ADD` for the music and sounds and `MAME_EXTRA="-wavwrite …"`)
 records a shot sound for each fire press, an explosion for each object
-destroyed and the deflect sound off the indestructible tree.
+destroyed and the deflect sound off the indestructible tree; with fire
+presses during an explosion, the shots and the explosion are heard
+together. A `sight` wave plays `sight` per member, and the Harrier hit in
+level 1's first wave plays `getready` when it gets up.

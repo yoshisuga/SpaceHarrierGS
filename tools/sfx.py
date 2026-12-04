@@ -38,7 +38,7 @@ import sys
 import wave
 
 # Sound IDs (App.Main.s SFX_* equates use the same order)
-NAMES = ["ready", "shot", "explode", "hit", "scream", "deflect"]
+NAMES = ["ready", "shot", "explode", "hit", "scream", "deflect", "sight", "getready"]
 
 SCAN = 894886 / 34          # DOC scan rate with all 32 oscillators on (Hz)
 FREQ = 256                  # DOC frequency register: SCAN * FREQ / 512 Hz

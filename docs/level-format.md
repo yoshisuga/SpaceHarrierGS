@@ -26,7 +26,7 @@ is dead):
 | `ambient` | Random scenery: weighted type mix, density, spread, altitude range per type |
 | `speed` | Forward speed (1-48; 16 = normal) |
 | `theme` | Colour theme (0-4) |
-| `wave` | Enemies on a path: a line (`count`, `interval`, `dx`, `mirror`, `alternate`) or a `formation` (per-member x/altitude offset, delay, mirror) |
+| `wave` | Enemies on a path: a line (`count`, `interval`, `dx`, `mirror`, `alternate`, `sight`) or a `formation` (per-member x/altitude offset, delay, mirror) |
 | `boss` | A dragon: head on a path, a contiguous body of up to 7 segments, `health` hits, optional colours (see Bosses) |
 | `wait_boss` | Hold the events after it until the boss is gone |
 | `text` | Show a message anywhere on screen for some frames (docs/text.md) |
@@ -152,6 +152,7 @@ Events are sorted by `dist` when compiled. Several events can share a `dist`.
 | `wait_boss` | none | Holds the event list here while a boss is alive (shot down or flown off ends it). Distance keeps counting, so the events after it that are already due fire the moment the boss is gone: `wait_boss` then `loop` restarts the level once the dragon is destroyed. Binary: WAIT_BOSS (opcode 9, 4 bytes). |
 | `text` | `text`, `row`=40, `x`="center", `colour`=15, `frames`=90 | Shows a message (docs/text.md). Levels open with a welcome banner unless `"banner": false`. |
 | `backdrop` | `name` | Switches the backdrop (docs/backdrops.md). A top-level `"backdrop"` sets the starting one. |
+| `music` | `name` | Switches the song (docs/music.md): `"main"` is `MUSIC.NTP`, any other name is `music/<name>.ntp` (up to 8 letters/digits, at most 3 per level besides main). Songs load at level start; a missing song is ignored. |
 | `end` | none | Stops event processing. Ambient spawning carries on. |
 
 ## Enemy paths and waves
@@ -293,6 +294,8 @@ wing x up to about +/-28 keeps an open trident on screen at depth 2.
 slots) of `type` on `path`. Member *i* starts `i * interval` frames after
 the first, at x offset `x + i * dx`. `"mirror": true` flips the path left
 to right for every member; `"alternate": true` flips every other member.
+`"sight": true` plays the `sight` sound effect as each member appears
+(docs/sound.md; also for a `formation`). Bosses never play it.
 The `type` must be one of the level's enemy set: the top-level
 `"enemies": [...]` (1-4 names from `sprites/*.json`), default
 `["ship", "robot", "trident"]`. The set is loaded at level start into the
@@ -385,6 +388,9 @@ hitbox.
   C and D recolour the dragon and only the green scenery, so they're the
   safe ones (keep trees out of the boss fight, or accept them recoloured).
   0, 1, 4 and E can't be changed (transparent, sidebar, checkerboard).
+- `"music": "boss1"` on a boss event plays `music/boss1.ntp` when the boss
+  appears and switches back to `MUSIC.NTP` when it is shot down (levelc
+  adds a MUSIC event with flag bit 0 just before the boss).
 - One boss at a time; it needs `segments + 1` consecutive free enemy slots.
   The head takes the lowest slot (shots test it first).
 - Binary: BOSS event (opcode 8, 14 bytes): type, path index, segments,
@@ -465,12 +471,13 @@ it doesn't know by using `len`, so new opcodes don't break older engines.
 | PLACE | $03 | 10 | type, flags (bit0 = indestructible), x (signed word), alt, pad |
 | THEME | $04 | 6 | theme, pad |
 | LOOP | $05 | 4 | none |
-| WAVE | $06 | 12 | type, path index, count, interval, dx (signed), flags (bit0 mirror, bit1 alternate), x (signed word) |
-| FORMATION | $07 | 8 + 6n | type, path index, count n, pad, then n x [x (signed word), alt offset (signed byte), delay, mirror, pad] |
+| WAVE | $06 | 12 | type, path index, count, interval, dx (signed), flags (bit0 mirror, bit1 alternate, bit2 sight), x (signed word) |
+| FORMATION | $07 | 8 + 6n | type, path index, count n, flags (bit2 sight), then n x [x (signed word), alt offset (signed byte), delay, mirror, pad] |
 | BOSS | $08 | 14 | see Bosses |
 | WAIT_BOSS | $09 | 4 | none |
 | TEXT | $0A | 10 + n + 1, even | row, byte column, colour, pad, frames (word, 0 = stays), text, 0 |
 | BACKDROP | $0B | 6 | backdrop (0 = mountains, 1-6 = the level's), pad |
+| MUSIC | $0C | 10 + n, even | song slot (0 = main; set by the game at load, $FF until then), flags (bit0 = back to main when the boss dies), path length n (word), path (`SONGS/<NAME>.NTP`, empty for main), pad |
 
 **Path table** (at the header's offset): count (word), then one word per
 path giving the path's offset in the file. **Path**: frame count (word),

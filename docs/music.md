@@ -1,6 +1,7 @@
 # Music
 
-The game plays one NinjaTracker+ song (`.ntp`), looping, if the disk has one.
+The game plays NinjaTracker+ songs (`.ntp`), looping: `MUSIC.NTP` from the
+level start if the disk has one, and other songs where a level asks for them.
 NinjaTracker+ is Jesse Blue's (Ninjaforce) tracker player for the Ensoniq
 sound chip; `NTP.Player.s` is its player source (version 1.4), changed
 only to assemble as a relocatable segment (`rel`, `dsk ntpseg`, and
@@ -34,6 +35,31 @@ it uses two oscillators per track (oscillator 31 is the player's timer).
   (`+0` prepare, `+3` play, `+6` stop, `+18` get position, `+21` volume,
   `+24` stream a sound) with 16-bit registers, and the player can return with
   8-bit ones: a `REP #$30` follows each call.
+
+## More songs: per level and boss music
+
+A level can switch songs with a `music` event, and a boss can have its own
+(docs/level-format.md):
+
+```json
+{ "dist": 0,   "op": "music", "name": "level2" },
+{ "dist": 900, "op": "boss", "type": "dragon", "path": "p", "music": "boss1" }
+```
+
+`"main"` is `MUSIC.NTP`. Any other name is `music/<name>.ntp`, which
+`build.sh` and `tools/play.sh` copy to `/s/SONGS/<NAME>.NTP`. A boss's
+`music` plays when the boss appears and switches back to `MUSIC.NTP` when it
+is shot down.
+
+- `LoadSongs` (once, at the first level start): walks the level's events and
+  loads each MUSIC event's song into its own handle (`LoadToHandle`), up to
+  `SONG_MAX` = 4 songs with main, and writes the song's slot into the event.
+  A song that won't load leaves its events doing nothing.
+- `PlaySong` (A = slot): the same song keeps playing; otherwise `NTPstop`,
+  `NTPprepare` on the new song, and `NTPplay` from the start. `CurSong` is the
+  slot playing (`$FFFF` = none).
+- A MUSIC event with flag bit 0 sets `SongBackAtBossKill`; `BossKill` then
+  plays slot 0 again.
 
 Sound effects play over the song through the same player (docs/sound.md).
 
