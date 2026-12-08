@@ -2,6 +2,7 @@
   "name": "Stage 1",
   "theme": 0,
   "speed": 16,
+  "banner": false,
   "enemies": ["ship"],
   "scenery": ["bush", "rock", "tree"],
   "editor_frames": 520,
@@ -22,8 +23,8 @@
       "smooth": true,
       "keys": [ { "t": 0,  "x": -32, "alt": 10,  "depth": 4 },
                 { "t": 48, "x": -32, "alt": 60,  "depth": 4 },
-                { "t": 64, "x": -6,  "alt": 90,  "depth": 2 },
-                { "t": 72, "x": 0,   "alt": 90,  "depth": 0 } ],
+                { "t": 64, "x": -6,  "alt": 40,  "depth": 2 },
+                { "t": 72, "x": -4,  "alt": 15,  "depth": 0 } ],
       "fire": [48],
       "loop": null
     },
@@ -31,8 +32,8 @@
       "smooth": true,
       "keys": [ { "t": 0,  "x": 0,   "alt": 10,  "depth": 4 },
                 { "t": 48, "x": 0,   "alt": 105, "depth": 4 },
-                { "t": 64, "x": 0,   "alt": 105, "depth": 2 },
-                { "t": 72, "x": 0,   "alt": 100, "depth": 0 } ],
+                { "t": 64, "x": 0,   "alt": 55,  "depth": 2 },
+                { "t": 72, "x": 0,   "alt": 25,  "depth": 0 } ],
       "fire": [48],
       "loop": null
     },
@@ -40,13 +41,16 @@
       "smooth": true,
       "keys": [ { "t": 0,  "x": 32,  "alt": 10,  "depth": 4 },
                 { "t": 48, "x": 32,  "alt": 150, "depth": 4 },
-                { "t": 64, "x": 6,   "alt": 120, "depth": 2 },
-                { "t": 72, "x": 0,   "alt": 110, "depth": 0 } ],
+                { "t": 64, "x": 6,   "alt": 70,  "depth": 2 },
+                { "t": 72, "x": 4,   "alt": 35,  "depth": 0 } ],
       "fire": [48],
       "loop": null
     }
   },
   "events": [
+    { "dist": 0,   "op": "text", "font": "title", "text": "Stage 1", "row": 40, "frames": 90 },
+    { "dist": 0,   "op": "text", "font": "title", "text": "Moot", "row": 62, "frames": 90 },
+
     { "dist": 0,   "op": "ambient", "density": 16, "spread": 100,
       "mix": [ { "type": "bush", "weight": 1 } ] },
 
@@ -54,14 +58,14 @@
       "count": 6, "interval": 5, "sight": true },
 
     { "dist": 150, "op": "ambient", "density": 18, "spread": 100,
-      "mix": [ { "type": "bush", "weight": 2 }, { "type": "rock", "weight": 1 } ] },
+      "mix": [ { "type": "bush", "weight": 2 }, { "type": "rock", "weight": 1, "alt": [70, 160] } ] },
 
     { "dist": 190, "op": "wave", "type": "ship", "path": "rise_left",   "count": 1, "sight": true },
     { "dist": 190, "op": "wave", "type": "ship", "path": "rise_middle", "count": 1 },
     { "dist": 190, "op": "wave", "type": "ship", "path": "rise_right",  "count": 1 },
 
     { "dist": 300, "op": "ambient", "density": 20, "spread": 100,
-      "mix": [ { "type": "bush", "weight": 2 }, { "type": "rock", "weight": 1 },
+      "mix": [ { "type": "bush", "weight": 2 }, { "type": "rock", "weight": 1, "alt": [70, 160] },
                { "type": "tree", "weight": 2 } ] },
 
     { "dist": 500, "op": "loop" }
