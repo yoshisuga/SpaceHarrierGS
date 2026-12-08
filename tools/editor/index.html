@@ -245,7 +245,8 @@ function drawBackdrop(name) {
 // column, ink only. Colours are palette indices whose real colour depends
 // on the row's palette: 15 (white in the sky) shows white, others yellow.
 function drawText(texts) {
-  for (const [row, col, colour, str] of texts) {
+  for (const [row, col, colour, str, title] of texts) {
+    if (title) { drawTitle(row, col, str); continue; }
     g.fillStyle = colour === 15 ? "#ffffff" : colour === 0 ? "#000000" : "#ffd866";
     let x = col * 2;
     for (let ch of str.toUpperCase()) {
@@ -260,6 +261,27 @@ function drawText(texts) {
       }
       x += 8;
     }
+  }
+}
+
+// Title font text (TITLE.BIN): colours from the glyphs; no TITLE.BIN built:
+// outlined blocks
+function drawTitle(row, col, str) {
+  const t = sim.title;
+  let x = col * 2;
+  for (let ch of str.toUpperCase()) {
+    const gi = ch.charCodeAt(0) - (t ? t.first : 32);
+    if (t && gi >= 0 && gi < t.glyphs.length && t.glyphs[gi]) {
+      t.glyphs[gi].forEach((line, r) => {
+        for (let b = 0; b < line.length; b++) {
+          const c = parseInt(line[b], 16);
+          if (c) { g.fillStyle = t.palette[c]; g.fillRect(x + b, row + r, 1, 1); }
+        }
+      });
+    } else if (!t && ch !== " ") {
+      g.fillStyle = "#ffd866"; g.fillRect(x + 1, row + 1, 16, 16);
+    }
+    x += t ? t.adv * 2 : 18;
   }
 }
 

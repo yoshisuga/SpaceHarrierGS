@@ -124,8 +124,10 @@ Taille          equ  16
             stal   LEVEL_BASE        ; missing, InitLevel sees no level and
             stal   LEVEL_BASE+2      ; runs the blank slate
             stal   FONT_BASE         ; no FONT.BIN: DrawText draws nothing
+            stal   TITLE_BASE        ; no TITLE.BIN: DrawTitle draws nothing
             jsr    LoadAssets
             jsr    FontCheck         ; FONT.BIN there? (text is optional)
+            jsr    TitleCheck        ; TITLE.BIN there?
             jsr    LoadMusic         ; MUSIC.NTP there? (music is optional)
             jsr    LoadSfx           ; SFX.BIN there? (sound effects are optional)
 
@@ -647,6 +649,12 @@ FPS_ROW     equ    3
 ; Text (DrawText): FONT.BIN from tools/font.py, 64 glyphs of 8x8 pixels
 FONT_BASE   equ    $40F000          ; bank $40, after the mountain data
 FONT_HDR    equ    4                ; 'FN', first char, count
+TITLE_BASE  equ    $4A0000          ; TITLE.BIN, the title font (bank $4A, free)
+TITLE_BANK  equ    $4A
+TITLE_HDR   equ    6                ; 'TF', first char, count, cell bytes, rows
+TITLE_ROWS  equ    18               ; tools/font.py TITLE_H
+TITLE_ADV   equ    9                ; bytes from one letter to the next
+TITLE_CELL  equ    10               ; cell width in bytes (5 words a row)
 MSG_MAX     equ    4                ; on-screen messages at once (TEXT events)
 MSG_CHARS   equ    32               ; characters per message (the play area's width)
 MSG_STRIDE  equ    MSG_CHARS+2      ; MsgText bytes per message (zero end, pad)
@@ -766,10 +774,16 @@ UpdateText
             adc    #MSG_STRIDE
             bra    :utTxt
 :utTxtOk    tay
+            lda    MsgFont,x
+            bne    :utTitle
             lda    MsgOff,x
             tax
             jsr    DrawText
-            ldx    _utIdx
+            bra    :utDrawn
+:utTitle    lda    MsgOff,x
+            tax
+            jsr    DrawTitle
+:utDrawn    ldx    _utIdx
             lda    MsgRow,x         ; mark its cells for copying
             cmp    DirtyTop
             bcs    :utTop
@@ -787,7 +801,10 @@ UpdateText
             lda    MsgR,x
             sta    _mgR
             ldy    #8
-            lda    MsgRow,x
+            lda    MsgFont,x
+            beq    :utH
+            ldy    #TITLE_ROWS
+:utH        lda    MsgRow,x
             jsr    MarkGrp
             ldx    _utIdx
 :utNext     inx
@@ -860,6 +877,11 @@ LevelText
             ldx    _utIdx
             sta    MsgColr,x
             ldx    _ltEvt
+            ldal   LEVEL_BASE+7,x   ; flags: bit 0 = title font
+            and    #$0001
+            ldx    _utIdx
+            sta    MsgFont,x
+            ldx    _ltEvt
             ldal   LEVEL_BASE+8,x   ; frames
             bne    :ltTime
             lda    #$FFFF           ; 0: stays until replaced
@@ -898,9 +920,19 @@ LevelText
             sbc    _ltTmp           ; characters
             beq    :ltNone
             ldx    _utIdx
+            ldy    MsgFont,x
+            bne    :ltTW
             asl
             asl                     ; 4 bytes each
+            bra    :ltW
+:ltTW       sta    _ltTmp           ; title: 9 bytes each, the last cell 10
+            asl
+            asl
+            asl
             clc
+            adc    _ltTmp
+            inc
+:ltW        clc
             adc    MsgL,x
             cmp    #129
             bcc    :ltR
@@ -996,6 +1028,108 @@ DrawText
             brl    :dtChar
 :dtDone     rts
 
+; DrawTitle — draw the zero-terminated string at Y (data bank) at screen
+; byte offset X in the title font (TITLE.BIN, tools/font.py): 20 x 18
+; pixel cells in their own colours, a letter every TITLE_ADV bytes. Each
+; glyph row is 5 words of (mask, data): screen AND mask OR data, and a word
+; whose mask is $FFFF (all transparent) is skipped. The glyphs stay in
+; bank TITLE_BANK: the data bank is switched to it while one is drawn
+; (the row count is on the stack). Lowercase draws as uppercase;
+; characters outside 32-95, or all of them when TITLE.BIN didn't load,
+; leave the cell as it was. Up to TITLE_ROWS rows from X must be on screen.
+DrawTitle
+            stx    _txScr
+:tiChar     lda    0,y
+            and    #$00FF
+            BEQL   :tiDone
+            iny
+            phy
+            ldx    TitleOk
+            BEQL   :tiNext          ; no title font loaded
+            cmp    #'a'
+            bcc    :tiUp
+            cmp    #'z'+1
+            bcs    :tiUp
+            sec
+            sbc    #$20             ; lowercase -> uppercase
+:tiUp       sec
+            sbc    #32              ; first character in the font
+            cmp    #64
+            BCSL   :tiNext          ; not in the font
+            asl
+            tax
+            ldal   TITLE_BASE+TITLE_HDR,x ; the glyph's offset (0 = blank)
+            BEQL   :tiNext
+            tay
+            ldx    _txScr
+            phb
+            pea    TITLE_BANK*$101
+            plb
+            plb                     ; data bank = the glyphs' bank
+            pea    TITLE_ROWS
+:tiRow      lda    |0,y
+            cmp    #$FFFF
+            beq    :tiW1
+            andl   $012000,x
+            ora    |2,y
+            stal   $012000,x
+:tiW1       lda    |4,y
+            cmp    #$FFFF
+            beq    :tiW2
+            andl   $012002,x
+            ora    |6,y
+            stal   $012002,x
+:tiW2       lda    |8,y
+            cmp    #$FFFF
+            beq    :tiW3
+            andl   $012004,x
+            ora    |10,y
+            stal   $012004,x
+:tiW3       lda    |12,y
+            cmp    #$FFFF
+            beq    :tiW4
+            andl   $012006,x
+            ora    |14,y
+            stal   $012006,x
+:tiW4       lda    |16,y
+            cmp    #$FFFF
+            beq    :tiW5
+            andl   $012008,x
+            ora    |18,y
+            stal   $012008,x
+:tiW5       tya
+            clc
+            adc    #TITLE_CELL*2    ; next glyph row (5 x mask + data)
+            tay
+            txa
+            clc
+            adc    #160             ; next screen row
+            tax
+            lda    1,s
+            dec
+            sta    1,s
+            bne    :tiRow
+            pla
+            plb                     ; back to the code's data bank
+:tiNext     lda    _txScr
+            clc
+            adc    #TITLE_ADV       ; next letter
+            sta    _txScr
+            ply
+            brl    :tiChar
+:tiDone     rts
+
+; TitleCheck — TitleOk = 1 if TITLE.BIN loaded (its 'TF' magic is there)
+TitleCheck
+            stz    TitleOk
+            ldal   TITLE_BASE
+            cmp    #$4654           ; 'TF'
+            bne    :tcRts
+            inc    TitleOk
+:tcRts      rts
+
+TitleOk     da     0
+
 ; FontCheck — if FONT.BIN loaded (its 'FN' magic is there), copy its
 ; glyphs to FontData (here in the data bank, so DrawText can index them
 ; with Y while X walks the screen) and set FontOk
@@ -1017,6 +1151,7 @@ FontCheck
 MsgTimer    ds     MSG_MAX*2        ; frames left (0 = free, $FFFF = stays)
 MsgOff      ds     MSG_MAX*2        ; screen offset of the first cell
 MsgColr     ds     MSG_MAX*2        ; colour nibble x 4
+MsgFont     ds     MSG_MAX*2        ; 0 = FONT.BIN (DrawText), 1 = TITLE.BIN (DrawTitle)
 MsgRow      ds     MSG_MAX*2        ; top row (dirty marking, same-row replace)
 MsgL        ds     MSG_MAX*2        ; byte columns [MsgL, MsgR)
 MsgR        ds     MSG_MAX*2
@@ -8113,6 +8248,8 @@ AssetTbl
             adrl   _pLEVEL
             adrl   FONT_BASE       ; FONT.BIN (optional: no file, no text)
             adrl   _pFONT
+            adrl   TITLE_BASE      ; TITLE.BIN (optional: no title-font text)
+            adrl   _pTITLE
             adrl   0               ; sentinel
             adrl   0
 
@@ -8161,6 +8298,8 @@ _pLEVEL     da    13
             asc   'LEVELS/L1.LVL'
 _pFONT      da    8
             asc   'FONT.BIN'
+_pTITLE     da    9
+            asc   'TITLE.BIN'
 
 ; =====================================================================
 ; Stage Themes — per-stage palette data

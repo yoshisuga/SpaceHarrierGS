@@ -40,9 +40,14 @@ add "$SRC/SIDEBAR"   /s/SIDEBAR   /s
 # Text font (optional): FONT.BIN from the pixel font in fonts/ (tools/font.py)
 FONT_OTF=$(ls fonts/*/*.otf fonts/*/*.ttf 2>/dev/null | head -1)
 if [ -n "$FONT_OTF" ]; then
-    python3 tools/font.py "$FONT_OTF" --out build/FONT.BIN
+    # ...and TITLE.BIN, the large title font from the same glyphs
+    # (TITLE_STYLE=blue for the other colour style)
+    python3 tools/font.py "$FONT_OTF" --out build/FONT.BIN \
+        --title build/TITLE.BIN --style "${TITLE_STYLE:-gold}"
     cp build/FONT.BIN "build/FONT.BIN#060000"
     add "$(pwd)/build/FONT.BIN#060000" /s/FONT.BIN /s
+    cp build/TITLE.BIN "build/TITLE.BIN#060000"
+    add "$(pwd)/build/TITLE.BIN#060000" /s/TITLE.BIN /s
 fi
 
 # Game music (optional): music/MUSIC.NTP, a NinjaTracker+ song (docs/music.md).

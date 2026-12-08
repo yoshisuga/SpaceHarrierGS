@@ -177,6 +177,7 @@ class Sim:
     # ------------------------------------------------------------ text
     def level_text(self, x):
         row, col, colour = self.b(x + 4), self.b(x + 5), self.b(x + 6) & 15
+        font = "title" if self.b(x + 7) & 1 else "small"
         frames = self.w(x + 8) or FREE
         end = self.d.index(0, x + 10)
         text = self.d[x + 10:end][:32].decode("ascii", "replace")
@@ -192,10 +193,10 @@ class Sim:
             del self.msgs[i]
             return
         self.msgs[i] = {"row": row, "col": col, "colour": colour, "timer": frames,
-                        "text": text}
+                        "text": text, "font": font}
 
     def update_text(self):
-        self.shown = [{k: m[k] for k in ("row", "col", "colour", "text")} for m in self.msgs]
+        self.shown = [{k: m[k] for k in ("row", "col", "colour", "text", "font")} for m in self.msgs]
         for m in self.msgs:
             if m["timer"] != FREE:
                 m["timer"] -= 1

@@ -150,7 +150,7 @@ Events are sorted by `dist` when compiled. Several events can share a `dist`.
 | `theme` | `theme` 0-4 | Switches the stage colour theme. |
 | `loop` | none | Restarts the event list at distance 0 (endless test levels). |
 | `wait_boss` | none | Holds the event list here while a boss is alive (shot down or flown off ends it). Distance keeps counting, so the events after it that are already due fire the moment the boss is gone: `wait_boss` then `loop` restarts the level once the dragon is destroyed. Binary: WAIT_BOSS (opcode 9, 4 bytes). |
-| `text` | `text`, `row`=40, `x`="center", `colour`=15, `frames`=90 | Shows a message (docs/text.md). Levels open with a welcome banner unless `"banner": false`. |
+| `text` | `text`, `row`=40, `x`="center", `colour`=15, `frames`=90, `font`="small" | Shows a message (docs/text.md); `"font": "title"` uses the large multi-colour title font. Levels open with a welcome banner unless `"banner": false`. |
 | `backdrop` | `name` | Switches the backdrop (docs/backdrops.md). A top-level `"backdrop"` sets the starting one. |
 | `music` | `name` | Switches the song (docs/music.md): `"main"` is `MUSIC.NTP`, any other name is `music/<name>.ntp` (up to 8 letters/digits, at most 3 per level besides main). Songs load at level start; a missing song is ignored. |
 | `end` | none | Stops event processing. Ambient spawning carries on. |
@@ -475,7 +475,7 @@ it doesn't know by using `len`, so new opcodes don't break older engines.
 | FORMATION | $07 | 8 + 6n | type, path index, count n, flags (bit2 sight), then n x [x (signed word), alt offset (signed byte), delay, mirror, pad] |
 | BOSS | $08 | 14 | see Bosses |
 | WAIT_BOSS | $09 | 4 | none |
-| TEXT | $0A | 10 + n + 1, even | row, byte column, colour, pad, frames (word, 0 = stays), text, 0 |
+| TEXT | $0A | 10 + n + 1, even | row, byte column, colour, flags (bit0 = title font), frames (word, 0 = stays), text, 0 |
 | BACKDROP | $0B | 6 | backdrop (0 = mountains, 1-6 = the level's), pad |
 | MUSIC | $0C | 10 + n, even | song slot (0 = main; set by the game at load, $FF until then), flags (bit0 = back to main when the boss dies), path length n (word), path (`SONGS/<NAME>.NTP`, empty for main), pad |
 
@@ -518,6 +518,7 @@ tools/runtests.sh
 | `test_boss`, `test_boss_chain`, `test_wait_boss` | Dragon shot down, drawn as one piece, and `wait_boss` |
 | `test_enemyset`, `test_scenery`, `test_import`, `test_hexa`, `test_mammoth` | Per-level sprite sets, imported sprites, per-depth animation |
 | `test_text` | Text events: banner, stays, ground, replace, clear, 4 at once |
+| `test_title` | Title font: stage title in the sky beside small text, on the ground, 14 letters, cleared |
 | `test_backdrop` | Backdrop switches: mountains, city, forest, back |
 
 Each run also compares the editor's simulator (`tools/levelsim.py`) with

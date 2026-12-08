@@ -1,0 +1,21 @@
+{
+  "name": "Title font test: stage title in the sky, mixed with small text, on the ground, 14 letters full width, cleared",
+  "theme": 0,
+  "speed": 16,
+  "probe_steps": [10, 30, 75, 90, 115],
+  "probe_frames": 130,
+  "probe_invincible": true,
+  "check_text": true,
+  "events": [
+    { "dist": 0,   "op": "text", "font": "title", "text": "Stage 1", "row": 40, "frames": 60 },
+    { "dist": 0,   "op": "text", "font": "title", "text": "Moot", "row": 62, "frames": 60 },
+    { "dist": 20,  "op": "text", "text": "Get ready!", "row": 90, "frames": 40,
+      "why": "small text alongside the title" },
+    { "dist": 70,  "op": "text", "font": "title", "text": "Ground", "row": 160, "x": 0, "frames": 30,
+      "why": "title colours on the checkerboard's palettes" },
+    { "dist": 80,  "op": "text", "font": "title", "text": "ABCDEFGHIJKLMN", "row": 20, "frames": 0,
+      "why": "14 letters: the widest title, from x 0" },
+    { "dist": 110, "op": "text", "text": "", "row": 20, "why": "empty text clears row 20" },
+    { "dist": 200, "op": "end" }
+  ]
+}

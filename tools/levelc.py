@@ -76,6 +76,10 @@ def backdrop_names(src, events):
 # a character is 4 bytes (8 pixels) wide and 8 rows high
 TEXT_CHARS = 32
 TEXT_ROWS = 200 - 8
+# "font": "title" (TITLE.BIN, tools/font.py): 20 x 18 pixel cells, a letter
+# every 9 bytes (18 pixels); the last cell is 10 bytes wide
+TITLE_ADV, TITLE_CELL, TITLE_H = 9, 10, 18
+TITLE_CHARS = (128 - TITLE_CELL) // TITLE_ADV + 1      # 14
 # Shown at distance 0 unless the level sets "banner": false or has its own
 # text at distance 0
 DEFAULT_BANNER = [
@@ -85,28 +89,44 @@ DEFAULT_BANNER = [
 ]
 
 
+def text_width(text, title):
+    """Bytes a message covers on screen."""
+    if title:
+        return TITLE_ADV * (len(text) - 1) + TITLE_CELL if text else 0
+    return 4 * len(text)
+
+
 def text_params(ev, where):
-    """TEXT event fields: row, byte column, colour, pad, frames, text, 0 (even length)."""
+    """TEXT event fields: row, byte column, colour, flags (bit 0 = title font),
+    frames, text, 0 (even length)."""
     text = ev.get("text", "")
     if not isinstance(text, str):
         raise LevelError(f"{where}: text must be a string")
-    if len(text) > TEXT_CHARS:
-        raise LevelError(f"{where}: text is {len(text)} characters, max {TEXT_CHARS}")
+    font = ev.get("font", "small")
+    if font not in ("small", "title"):
+        raise LevelError(f"{where}: font must be \"small\" or \"title\"")
+    title = font == "title"
+    most = TITLE_CHARS if title else TEXT_CHARS
+    if len(text) > most:
+        raise LevelError(f"{where}: text is {len(text)} characters, max {most}"
+                         + (" in the title font" if title else ""))
     for ch in text:
         if not (32 <= ord(ch) <= 95 or "a" <= ch <= "z"):
             raise LevelError(f"{where}: character {ch!r} isn't in the font "
                              "(space to '_', letters)")
     row = ev.get("row", 40)
-    if not 0 <= row <= TEXT_ROWS:
-        raise LevelError(f"{where}: row must be 0-{TEXT_ROWS}")
+    last = 200 - (TITLE_H if title else 8)
+    if not isinstance(row, int) or not 0 <= row <= last:
+        raise LevelError(f"{where}: row must be 0-{last}")
+    width = text_width(text, title)
     x = ev.get("x", "center")
     if x in ("center", "centre"):
-        col = 64 - 2 * len(text)
+        col = (128 - width) // 2
     else:
         if not isinstance(x, int) or not 0 <= x <= 255:
             raise LevelError(f"{where}: x must be 0-255 (pixels) or \"center\"")
         col = x // 2
-    if col + 4 * len(text) > 128:
+    if col + width > 128:
         raise LevelError(f"{where}: text runs past the right edge "
                          f"({len(text)} characters from x {col * 2})")
     colour = ev.get("colour", ev.get("color", 15))
@@ -115,7 +135,8 @@ def text_params(ev, where):
     frames = ev.get("frames", 90)
     if not 0 <= frames <= 0xFFFE:
         raise LevelError(f"{where}: frames must be 0-65534 (0 = stays)")
-    out = struct.pack("<BBBBH", row, col, colour, 0, frames) + text.encode("ascii") + b"\0"
+    out = struct.pack("<BBBBH", row, col, colour, 1 if title else 0, frames) \
+        + text.encode("ascii") + b"\0"
     if len(out) % 2:
         out += b"\0"
     return out

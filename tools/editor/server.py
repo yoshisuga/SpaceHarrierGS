@@ -198,6 +198,37 @@ def font_rows():
     return {"first": first, "glyphs": out}
 
 
+def title_rows():
+    """TITLE.BIN glyphs (docs/text.md) as 64 lists of rows, each a string of
+    colour index hex digits ('0' = transparent; a blank glyph is None), plus
+    the RGB of each index (tools/font.py PALETTE); None when not built."""
+    try:
+        data = open(os.path.join(ROOT, "build", "TITLE.BIN"), "rb").read()
+    except OSError:
+        return None
+    if data[:2] != b"TF":
+        return None
+    import font as fontpy
+    first, count, wbytes, h = data[2], data[3], data[4], data[5]
+    out = []
+    for c in range(count):
+        off = int.from_bytes(data[6 + 2 * c:8 + 2 * c], "little")
+        if not off:
+            out.append(None)
+            continue
+        rows = []
+        for r in range(h):
+            line = ""
+            for wd in range(wbytes // 2):
+                p = off + (r * (wbytes // 2) + wd) * 4
+                for b in data[p + 2:p + 4]:
+                    line += f"{b >> 4:x}{b & 15:x}"
+            rows.append(line)
+        out.append(rows)
+    return {"first": first, "adv": fontpy.TITLE_ADV, "glyphs": out,
+            "palette": ["#%02x%02x%02x" % c for c in fontpy.PALETTE]}
+
+
 def simulate(text):
     src = json.loads(text)
     data = levelc.compile_level(src)
@@ -227,13 +258,14 @@ def simulate(text):
             objs.append([o["slot"], o["nature"], o["x"], o["alt"], o["z"], o["depth"],
                          o.get("open", 0), fi] + (list(box[:2]) if box else [None, None]))
         # text: [row, byte column, colour, string] per message on screen
-        texts = [[t["row"], t["col"], t["colour"], t["text"]] for t in f["text"]]
+        texts = [[t["row"], t["col"], t["colour"], t["text"], t["font"] == "title"]
+                     for t in f["text"]]
         out.append([f["step"], f["speed"], f["theme"], f["events"], objs, texts,
                     f["backdrop"]])
     events = sorted(({"dist": e.get("dist", 0), "op": e.get("op")}
                      for e in src.get("events", [])), key=lambda e: e["dist"])
     return {"frames": out, "sprites": {str(k): v for k, v in info.items()},
-            "events": events, "size": len(data), "font": font_rows()}
+            "events": events, "size": len(data), "font": font_rows(), "title": title_rows()}
 
 
 # ---------------------------------------------------------------- sprite tool

@@ -34,6 +34,7 @@ banks `$58`-`$7F` are still free; the optional sound effects use
 | `$470000` | `Man_Rout`: compiled Harrier (19 frames) |
 | `$480000` | `Mountain_Rout` |
 | `$490000` | `ROUT0`: explosion, player shot, shadow |
+| `$4A0000` | `TITLE.BIN`: the title font (18 KB, optional; docs/text.md). Bank `$4A` was the old `ROUT1` |
 | `$4B0000` | Enemy slots 0-1 built code (32 KB each) |
 | `$4C0000` | `Chiffre_Rout`: digits |
 | `$4D0000` | `IMAGE`: 8 pre-computed checkerboard frames (`Checkerboard.s`; never put code here) |
@@ -44,8 +45,6 @@ banks `$58`-`$7F` are still free; the optional sound effects use
 | `$520000` | Enemy slots 2-3 built code |
 | `$530000`, `$540000` | Scenery slots 0-1, 2-3 built code |
 | `$550000`-`$57FFFF` | `BuildDamier`'s checkerboard routines, one per scroll position, 20 KB apart (`DmrAddr`) |
-
-Bank `$4A` (the old `ROUT1`) is free.
 
 ### SHR Screen (`$E12000`)
 
