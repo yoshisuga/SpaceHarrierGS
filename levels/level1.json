@@ -1,7 +1,7 @@
 {
   "name": "Stage 1",
   "theme": 0,
-  "speed": 16,
+  "speed": 12,
   "banner": false,
   "enemies": ["ship"],
   "scenery": ["bush", "rock", "tree"],
