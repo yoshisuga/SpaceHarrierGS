@@ -74,7 +74,7 @@
 
     { "dist": 270, "op": "wave", "type": "ship", "path": "u_turn", "count": 4, "interval": 6,
       "sight": true },
-    { "dist": 270, "op": "wave", "type": "ship", "path": "u_turn", "count": 4, "interval": 6,
+    { "dist": 281, "op": "wave", "type": "ship", "path": "u_turn", "count": 4, "interval": 6,
       "mirror": true },
 
     { "dist": 300, "op": "ambient", "density": 20, "spread": 100,
