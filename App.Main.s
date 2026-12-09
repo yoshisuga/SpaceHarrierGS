@@ -170,6 +170,11 @@ Taille          equ  16
             jsr    INIT_MOUSE
 
             ; One-time clear of SHR screen so sky pixels are color 0
+            sep    #$20             ; shadowing back on (DrawCredits turned
+            ldal   SHADOW_REG       ; it off for the loading)
+            and    #$F7
+            stal   SHADOW_REG
+            rep    #$20
             jsr    ClearScreen
 
             ; Blit sidebar graphic from loaded SIDEBAR data to SHR screen
@@ -7000,7 +7005,11 @@ LoadAssets
             phy
             jsr    LoadOneFile
             jsr    DrawFileBlock
-            ply
+            lda    FileIdx          ; the font is first: show the credits
+            bne    :laNext          ; while the rest loads
+            jsr    FontCheck
+            jsr    DrawCredits
+:laNext     ply
             inc    FileIdx
             tya
             clc
@@ -7008,6 +7017,60 @@ LoadAssets
             tay
             bra    :loop
 :done       rts
+
+;
+; DrawCredits — the loading screen's credits (load palette: 9 yellow,
+; F white). Needs FONT.BIN (DrawText draws nothing without it). DrawText
+; draws into the shadow buffer (bank $01), which still holds whatever was
+; in memory: clear it first (shadowing is on, so the screen clears too).
+; Then shadowing goes off until the game starts: the rest of the loading
+; (ENTER, CompileSprites) uses bank $01 as work space, which would
+; scribble over the credits.
+DrawCredits
+            lda    #0
+            ldx    #0
+:dcClr      stal   $012000,x
+            inx
+            inx
+            cpx    #$7D00
+            bcc    :dcClr
+            ldx    #0
+:dcLine     lda    CreditTbl,x      ; colour (0 = end)
+            beq    :dcDone
+            sta    _txCol
+            lda    CreditTbl+4,x
+            tay                     ; string
+            lda    CreditTbl+2,x    ; screen offset
+            phx
+            stz    _txErase
+            tax
+            jsr    DrawText
+            plx
+            txa
+            clc
+            adc    #6
+            tax
+            bra    :dcLine
+:dcDone     sep    #$20
+            ldal   SHADOW_REG
+            ora    #$08             ; SHR shadowing off while loading
+            stal   SHADOW_REG
+            rep    #$20
+            rts
+
+; colour, screen offset (row*160 + centring column), string
+CRED        mac
+            da     ]1,]2*160+{160-]3*4}/2,]4
+            <<<
+CreditTbl   CRED   $9999;68;16;_crTitle
+            CRED   $FFFF;82;17;_crBy
+            CRED   $FFFF;104;26;_crDev
+            CRED   $FFFF;118;31;_crFTA
+            da     0
+_crTitle    asc    'SPACE HARRIER GS',00
+_crBy       asc    'BY YOSHI SUGAWARA',00
+_crDev      asc    'DEVELOPED WITH CLAUDE CODE',00
+_crFTA      asc    'ORIGINAL GRAPHICS ENGINE BY FTA',00
 
 ; =====================================================================
 ; LoadOneFile — open, read to fixed address, close.
@@ -8282,6 +8345,8 @@ EBPingPong  dfb    0,1,2,3,4,5,4,3,2,1
 ; Asset table
 ; =====================================================================
 AssetTbl
+            adrl   FONT_BASE       ; FONT.BIN first (optional: no file, no
+            adrl   _pFONT          ; text): LoadAssets shows the credits with it
             adrl   $450000         ; MUS/BLUE.WBNK (temp, overwritten by sprites)
             adrl   _pBLUEW
             adrl   $440000         ; MUS/BLUE.MONDAY (temp, overwritten by sprites)
@@ -8312,8 +8377,6 @@ AssetTbl
             adrl   _pFIRE
             adrl   LEVEL_BASE      ; LEVELS/L1.LVL (optional; see InitLevel)
             adrl   _pLEVEL
-            adrl   FONT_BASE       ; FONT.BIN (optional: no file, no text)
-            adrl   _pFONT
             adrl   TITLE_BASE      ; TITLE.BIN (optional: no title-font text)
             adrl   _pTITLE
             adrl   0               ; sentinel
