@@ -87,3 +87,14 @@ destroyed and the deflect sound off the indestructible tree; with fire
 presses during an explosion, the shots and the explosion are heard
 together. A `sight` wave plays `sight` per member, and the Harrier hit in
 level 1's first wave plays `getready` when it gets up.
+
+## Switching songs safely (SfxHalt)
+
+`NTPstop` halts only the song's oscillators, then puts the system's sound
+interrupt handler back. An effect still streaming on oscillators 22-30 used
+to keep looping its last 512-byte buffer (a stuck, repeating sound when the
+boss music switched back to the main song), and its next interrupt reached
+the system handler: an unclaimed sound interrupt on a real IIgs. `PlaySong`
+and `StopMusic` now call `SfxHalt` first: with interrupts off it halts
+oscillators 22-31, drains any pending DOC interrupt and frees the effect
+channels.

@@ -7479,6 +7479,7 @@ PlaySong    phb
             bra    :pgPlay
 :pgNew      lda    MusicOn
             beq    :pgPrep
+            jsr    SfxHalt
             jsl    NinjaTrackerPlus+6 ; NTPstop
             rep    #$30
             stz    MusicOn
@@ -7512,6 +7513,7 @@ PlaySong    phb
 ; StopMusic — stop the song, silence its oscillators, restore the interrupt
 StopMusic   lda    MusicOn
             beq    :smDone
+            jsr    SfxHalt
             jsl    NinjaTrackerPlus+6 ; NTPstop
             rep    #$30
             stz    MusicOn
@@ -7757,6 +7759,52 @@ PlaySfx     phb                       ; callers may have another data bank
 :psNone     pld
 :psDone
 :psDone2    rts
+
+; SfxHalt — call before NTPstop. NTPstop halts only the song's oscillators
+; and then puts the system's sound interrupt handler back. An effect still
+; streaming (oscillators 22-30) kept looping its last 512-byte buffer (the
+; stuck, repeating sound when the boss music switched back to the main
+; song) and its next interrupt reached the system handler: an unclaimed
+; sound interrupt on a real IIgs. This halts the effect oscillators and the
+; player's timer (31), with interrupts off, and drains any pending DOC
+; interrupt, so nothing is left to fire once NTPstop re-enables them.
+SfxHalt     php
+            phb
+            phk
+            plb
+            sei
+            sep    #$30
+:shBusy     ldal   $E1C03C            ; wait for the sound GLU
+            bmi    :shBusy
+            ldal   $E100CA            ; DOC registers, no auto-increment
+            stal   $E1C03C
+            ldx    #22
+:shOsc      txa
+            clc
+            adc    #$A0               ; mode register
+            stal   $E1C03E
+            lda    #3                 ; halted, one-shot, no interrupt
+            stal   $E1C03D
+            inx
+            cpx    #32
+            bcc    :shOsc
+            ldx    #32                ; drain pending interrupts
+:shDrain    ldal   $E1C03C
+            bmi    :shDrain
+            lda    #$E0               ; oscillator interrupt register
+            stal   $E1C03E
+            ldal   $E1C03D            ; (DOC reads arrive one read late)
+            ldal   $E1C03D
+            bmi    :shDone            ; bit 7 set: nothing pending
+            dex
+            bne    :shDrain
+:shDone     rep    #$30
+            stz    ChEnd              ; every effect channel is free
+            stz    ChEnd+2
+            stz    ChEnd+4
+            plb
+            plp
+            rts
 
 ; Priority per sound ID: the level-start voice and the player's death are
 ; never cut off by shots; explosions and hits beat shots and deflections
