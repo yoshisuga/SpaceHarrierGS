@@ -431,6 +431,12 @@ _dmrJsl     jsl    $000000            ; operand patched above
             ldy    #48                ; every Harrier frame is 48 rows (Man_Tbl;
             lda    HarrierRow         ; not in Shape_Hauteur)
             jsr    MarkGrp
+            lda    RespawnTimer       ; just got back up: blink (its area is
+            beq    :hDraw             ; still marked, so the frame it skips is
+            lda    AnimClock          ; cleared like any other)
+            and    #2
+            bne    :hSkip
+:hDraw
             lda    HarrierRow
             asl
             tax
@@ -442,6 +448,7 @@ _dmrJsl     jsl    $000000            ; operand patched above
             ; Self-modifying JSL — patched with correct frame address
             jsl    TABLE_ROUT+4       ; operand patched below
 _DrawMan    equ    *-3                ; points to the 3-byte JSL operand
+:hSkip
 
             ; --- Re-enable shadowing + TSB pass ---
             ; Re-enable SHR shadowing, then "touch" every byte in the play
@@ -512,6 +519,10 @@ _DrawMan    equ    *-3                ; points to the 3-byte JSL operand
             ; Animate Harrier sprite
             lda    PlayerDead
             bne    :deathAnim
+            lda    RespawnTimer       ; grace period after getting back up
+            beq    :rtDone
+            dec    RespawnTimer
+:rtDone
 
             ; Select frame based on position (arcade-style)
             lda    HarrierRow
@@ -574,6 +585,8 @@ _DrawMan    equ    *-3                ; points to the 3-byte JSL operand
             jsr    PlaySfx
             lda    #140               ; reset to default height
             sta    HarrierRow
+            lda    #RESPAWN_GRACE     ; can't be hit again straight away
+            sta    RespawnTimer
             bra    :noAnim
 :deathCont  ; Fall toward ground
             lda    HarrierRow
@@ -2566,6 +2579,7 @@ InitObjects
             cpx    #NUM_EBULLET_SLOTS*2
             bcc    :clrEB
             stz    BossActive
+            stz    RespawnTimer
             stz    GameFrame
             stz    ScriptActive
             stz    SlotLocked
@@ -3340,6 +3354,8 @@ _colW       ds     2
 HitFlashTimer da   0               ; frames remaining for hit flash
 PlayerDead    da   0               ; non-zero = death animation active
 DeathTimer    da   0               ; frames remaining in death anim
+RespawnTimer  da   0               ; frames of grace left after respawning
+RESPAWN_GRACE equ  60              ; 3 s at 20 fps: no hits, Harrier blinks
 
 ; =====================================================================
 ; Tir_Action — spawn bullet when spacebar pressed
@@ -5999,6 +6015,8 @@ Print_Shape
             ; HIT! Check invincibility first
             lda    Invincible
             bne    :noPlHit          ; invincible → skip death
+            lda    RespawnTimer
+            bne    :noPlHit          ; just got back up → skip death
             ; Player is dead
             phx
             phy
