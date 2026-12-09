@@ -7060,15 +7060,17 @@ DrawCredits
 
 ; colour, screen offset (row*160 + centring column), string
 CRED        mac
-            da     ]1,]2*160+{160-]3*4}/2,]4
+            da     ]1,]2*160+80-]3-]3,]4  ; Merlin evaluates left to right: row*160 + (160 - chars*4)/2
             <<<
-CreditTbl   CRED   $9999;68;16;_crTitle
-            CRED   $FFFF;82;17;_crBy
-            CRED   $FFFF;104;26;_crDev
-            CRED   $FFFF;118;31;_crFTA
+CreditTbl   CRED   $9999;30;16;_crTitle
+            CRED   $FFFF;37;17;_crBy
+            CRED   $FFFF;48;21;_crSega
+            CRED   $FFFF;55;26;_crDev
+            CRED   $FFFF;62;31;_crFTA
             da     0
 _crTitle    asc    'SPACE HARRIER GS',00
 _crBy       asc    'BY YOSHI SUGAWARA',00
+_crSega     asc    'ORIGINAL GAME BY SEGA',00
 _crDev      asc    'DEVELOPED WITH CLAUDE CODE',00
 _crFTA      asc    'ORIGINAL GRAPHICS ENGINE BY FTA',00
 
