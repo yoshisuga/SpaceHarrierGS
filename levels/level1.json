@@ -3,12 +3,12 @@
   "theme": 0,
   "speed": 12,
   "banner": false,
-  "enemies": ["ship"],
+  "enemies": ["ship", "trident"],
   "scenery": ["bush", "rock", "tree"],
-  "editor_frames": 520,
-  "probe_steps": [1, 120, 205, 240, 266, 274, 282, 290, 330],
+  "editor_frames": 1400,
+  "probe_steps": [1, 200, 290, 400, 470, 560, 660, 760, 820],
   "probe_trace": true,
-  "probe_frames": 470,
+  "probe_frames": 1150,
   "probe_invincible": true,
   "check_waves": true,
   "paths": {
@@ -23,8 +23,8 @@
       "smooth": true,
       "keys": [ { "t": 0,  "x": -32, "alt": 10,  "depth": 4 },
                 { "t": 48, "x": -32, "alt": 60,  "depth": 4 },
-                { "t": 64, "x": -32, "alt": 40,  "depth": 2 },
-                { "t": 72, "x": -32, "alt": 15,  "depth": 0 } ],
+                { "t": 64, "x": -24, "alt": 40,  "depth": 2 },
+                { "t": 72, "x": -20, "alt": 15,  "depth": 0 } ],
       "fire": [48],
       "loop": null
     },
@@ -41,8 +41,8 @@
       "smooth": true,
       "keys": [ { "t": 0,  "x": 32,  "alt": 10,  "depth": 4 },
                 { "t": 48, "x": 32,  "alt": 150, "depth": 4 },
-                { "t": 64, "x": 32,  "alt": 70,  "depth": 2 },
-                { "t": 72, "x": 32,  "alt": 35,  "depth": 0 } ],
+                { "t": 64, "x": 24,  "alt": 70,  "depth": 2 },
+                { "t": 72, "x": 20,  "alt": 35,  "depth": 0 } ],
       "fire": [48],
       "loop": null
     },
@@ -51,8 +51,103 @@
       "keys": [ { "t": 0,  "x": -40, "alt": 0,  "depth": 0 },
                 { "t": 40, "x": 40,  "alt": 25, "depth": 7.5 },
                 { "t": 80, "x": -40, "alt": 35, "depth": 15 } ],
+      "loop": null
+    },
+    "u_turn_fire": {
+      "smooth": true,
+      "keys": [ { "t": 0,  "x": -40, "alt": 0,  "depth": 0 },
+                { "t": 40, "x": 40,  "alt": 25, "depth": 7.5 },
+                { "t": 80, "x": -40, "alt": 35, "depth": 15 } ],
       "fire": [18],
       "loop": null
+    },
+
+    "trident_top": {
+      "keys": [ { "t": 0,  "x": 0,   "alt": 80, "depth": 10 },
+                { "t": 12, "x": 0,   "alt": 80, "depth": 2 },
+                { "t": 24, "x": 0,   "alt": 80, "depth": 2 },
+                { "t": 36, "x": 0,   "alt": 80, "depth": 10 },
+                { "t": 48, "x": 0,   "alt": 80, "depth": 2 },
+                { "t": 60, "x": 0,   "alt": 80, "depth": 2 },
+                { "t": 80, "x": 0,   "alt": 70, "depth": 15 } ],
+      "open": [[12, 24], [48, 60]],
+      "shield": "closed",
+      "fire": [17, 53],
+      "loop": null
+    },
+    "trident_left": {
+      "keys": [ { "t": 0,  "x": 0,   "alt": 40, "depth": 10 },
+                { "t": 12, "x": 0,   "alt": 40, "depth": 2 },
+                { "t": 24, "x": 0,   "alt": 40, "depth": 2 },
+                { "t": 36, "x": 0,   "alt": 40, "depth": 10 },
+                { "t": 48, "x": 0,   "alt": 40, "depth": 2 },
+                { "t": 60, "x": 0,   "alt": 40, "depth": 2 },
+                { "t": 80, "x": 22,  "alt": 70, "depth": 15 } ],
+      "open": [[12, 24], [48, 60]],
+      "shield": "closed",
+      "fire": [17, 53],
+      "loop": null
+    },
+    "trident_right": {
+      "keys": [ { "t": 0,  "x": 0,   "alt": 40, "depth": 10 },
+                { "t": 12, "x": 0,   "alt": 40, "depth": 2 },
+                { "t": 24, "x": 0,   "alt": 40, "depth": 2 },
+                { "t": 36, "x": 0,   "alt": 40, "depth": 10 },
+                { "t": 48, "x": 0,   "alt": 40, "depth": 2 },
+                { "t": 60, "x": 0,   "alt": 40, "depth": 2 },
+                { "t": 80, "x": -22, "alt": 70, "depth": 15 } ],
+      "open": [[12, 24], [48, 60]],
+      "shield": "closed",
+      "fire": [17, 53],
+      "loop": null
+    },
+
+    "u_climb": {
+      "smooth": true,
+      "keys": [ { "t": 0,  "x": -40, "alt": 0,   "depth": 0 },
+                { "t": 40, "x": 40,  "alt": 70,  "depth": 7.5 },
+                { "t": 80, "x": -40, "alt": 180, "depth": 15 } ],
+      "loop": null
+    },
+    "u_climb_fire": {
+      "smooth": true,
+      "keys": [ { "t": 0,  "x": -40, "alt": 0,   "depth": 0 },
+                { "t": 40, "x": 40,  "alt": 70,  "depth": 7.5 },
+                { "t": 80, "x": -40, "alt": 180, "depth": 15 } ],
+      "fire": [18],
+      "loop": null
+    },
+
+    "u_flat": {
+      "smooth": true,
+      "keys": [ { "t": 0,  "x": -40, "alt": 0,  "depth": 0 },
+                { "t": 40, "x": 0,   "alt": 15, "depth": 7.5 },
+                { "t": 80, "x": -40, "alt": 25, "depth": 15 } ],
+      "loop": null
+    },
+    "u_flat_fire": {
+      "smooth": true,
+      "keys": [ { "t": 0,  "x": -40, "alt": 0,  "depth": 0 },
+                { "t": 40, "x": 0,   "alt": 15, "depth": 7.5 },
+                { "t": 80, "x": -40, "alt": 25, "depth": 15 } ],
+      "fire": [24],
+      "loop": null
+    },
+
+    "dragon_eight3": {
+      "smooth": true,
+      "keys": [ { "t": 0, "x": 60, "alt": 110, "depth": 12 },
+                { "t": 16, "figure8": { "far": 10, "alt_far": 95, "near_width": 0, "near_linger": 0.4,
+                                        "period": 110, "width": 20, "near": 0, "alt_near": 50 } },
+                { "t": 126, "figure8": { "far": 10, "alt_far": 95, "near_width": 0, "near_linger": 0.4,
+                                         "period": 96, "width": 26, "near": 0, "alt_near": 45,
+                                         "flip": true, "dive_x": -10 } },
+                { "t": 222, "figure8": { "far": 10, "alt_far": 95, "near_width": 0, "near_linger": 0.4,
+                                         "period": 124, "width": 14, "near": 2, "alt_near": 60,
+                                         "dive_x": 10 } } ],
+      "loop": 16,
+      "bursts": [ { "t": 38, "count": 4, "every": 3 }, { "t": 145, "count": 4, "every": 3 },
+                  { "t": 247, "count": 4, "every": 3 } ]
     }
   },
   "events": [
@@ -72,15 +167,43 @@
     { "dist": 190, "op": "wave", "type": "ship", "path": "rise_middle", "count": 1 },
     { "dist": 190, "op": "wave", "type": "ship", "path": "rise_right",  "count": 1 },
 
-    { "dist": 270, "op": "wave", "type": "ship", "path": "u_turn", "count": 4, "interval": 6,
-      "sight": true },
+    { "dist": 270, "op": "wave", "type": "ship", "path": "u_turn", "sight": true,
+      "formation": [ { "delay": 0 }, { "delay": 6 }, { "delay": 18 } ] },
+    { "dist": 279, "op": "wave", "type": "ship", "path": "u_turn_fire", "count": 1 },
     { "dist": 281, "op": "wave", "type": "ship", "path": "u_turn", "count": 4, "interval": 6,
       "mirror": true },
 
-    { "dist": 300, "op": "ambient", "density": 20, "spread": 100,
+    { "dist": 370, "op": "wave", "type": "trident", "path": "trident_top",   "count": 1, "sight": true },
+    { "dist": 370, "op": "wave", "type": "trident", "path": "trident_left",  "count": 1, "x": -22 },
+    { "dist": 370, "op": "wave", "type": "trident", "path": "trident_right", "count": 1, "x": 22 },
+
+    { "dist": 440, "op": "ambient", "density": 20, "spread": 100,
       "mix": [ { "type": "bush", "weight": 2 }, { "type": "rock", "weight": 1, "alt": [70, 160] },
                { "type": "tree", "weight": 2 } ] },
 
-    { "dist": 500, "op": "loop" }
+    { "dist": 450, "op": "wave", "type": "ship", "path": "u_climb", "sight": true,
+      "formation": [ { "delay": 0 }, { "delay": 6 }, { "delay": 18 } ] },
+    { "dist": 459, "op": "wave", "type": "ship", "path": "u_climb_fire", "count": 1 },
+
+    { "dist": 545, "op": "wave", "type": "ship", "path": "u_flat", "sight": true,
+      "formation": [ { "delay": 0 }, { "delay": 6 }, { "delay": 18 },
+                     { "delay": 0, "mirror": true }, { "delay": 6, "mirror": true },
+                     { "delay": 12, "mirror": true }, { "delay": 18, "mirror": true } ] },
+    { "dist": 554, "op": "wave", "type": "ship", "path": "u_flat_fire", "count": 1 },
+
+    { "dist": 640, "op": "wave", "type": "trident", "path": "trident_top",   "count": 1, "sight": true },
+    { "dist": 640, "op": "wave", "type": "trident", "path": "trident_left",  "count": 1, "x": -22 },
+    { "dist": 640, "op": "wave", "type": "trident", "path": "trident_right", "count": 1, "x": 22 },
+
+    { "dist": 690, "op": "ambient", "density": 0 },
+
+    { "dist": 720, "op": "boss", "type": "dragon", "path": "dragon_eight3",
+      "segments": 5, "health": 16, "x": 0, "music": "boss1",
+      "damage_palette": [ { "5": "093", "C": "0D5", "D": "062" },
+                          { "5": "8A1", "C": "BC2", "D": "560" },
+                          { "5": "874", "C": "B95", "D": "542" },
+                          { "5": "644", "C": "933", "D": "411" } ] },
+    { "dist": 750, "op": "wait_boss" },
+    { "dist": 751, "op": "loop" }
   ]
 }
